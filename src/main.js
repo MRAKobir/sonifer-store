@@ -43,6 +43,7 @@ async function render() {
     return;
   }
   document.body.classList.remove('is-admin');
+  fillChrome(); // header/footer always show the latest store settings
   const pages = { home, c: catalog, search: catalog, p: product, cart, checkout, done, orders, order, fav: favs, chat, notifs, profile, login };
   const fn = pages[route.name] || home;
   const main = freshMain();
@@ -306,11 +307,11 @@ async function catalog(m, r) {
       f.cat = b.dataset.v ? +b.dataset.v : null; $$('[data-f=cat]', root).forEach(x => x.classList.toggle('on', x === b));
       if (!f.text) { go('#/c' + (f.cat ? '/' + f.cat : '')); closeSheet(); } else draw();
     });
-    root.addEventListener('input', debounce(e => {
-      const el = e.target; const k = el.dataset.f;
-      if (k === 'min' || k === 'max') f[k] = el.value;
-      if (k === 'stock' || k === 'disc') f[k] = el.checked;
-      if (k === 'brand') f.brands = $$('[data-f=brand]:checked', root).map(x => x.value);
+    root.addEventListener('input', debounce(() => {
+      const v = k => root.querySelector(`[data-f=${k}]`);
+      f.min = v('min') ? v('min').value : f.min; f.max = v('max') ? v('max').value : f.max;
+      f.stock = !!(v('stock') && v('stock').checked); f.disc = !!(v('disc') && v('disc').checked);
+      f.brands = $$('[data-f=brand]:checked', root).map(x => x.value);
       draw();
     }, 250));
   };
@@ -322,6 +323,7 @@ async function catalog(m, r) {
       openSheet(`<div class="shd"><h3>${t('filters')}</h3><button class="ib" data-act="sheet-close">${UI.close}</button></div><div class="sbody" id="fsheet">${filtersHtml()}</div>
         <div class="sfoot"><button class="btn ghost" data-act="freset">${t('reset')}</button><button class="btn" data-act="sheet-close" id="fshow">${t('showN', apply().length)}</button></div>`);
       const fs = $('#fsheet'); onF(fs);
+      $('#sheet .sheet-card').onclick = ev => { if (ev.target.closest('[data-act=freset]')) { closeSheet(); go(f.text ? '#/search?q=' + encodeURIComponent(f.text) : '#/c' + (f.cat ? '/' + f.cat : '')); } };
       fs.addEventListener('input', debounce(() => { $('#fshow').textContent = t('showN', apply().length); }, 300));
     }
     if (e.target.closest('[data-act=freset]')) { closeSheet(); go(f.text ? '#/search?q=' + encodeURIComponent(f.text) : '#/c' + (f.cat ? '/' + f.cat : '')); }
@@ -534,6 +536,7 @@ async function checkout(m) {
     } catch (err) {
       toast(errText(err), 'bad');
       if (/OUT_OF_STOCK/.test(err.message)) { await data.loadCatalog(); data.clampCart(); go('#/cart'); }
+      else if (/PROMO_INVALID/.test(err.message)) { S.promo = null; go('#/cart'); }
     } finally { btn.disabled = false; btn.classList.remove('loading'); }
   });
 }
@@ -719,15 +722,15 @@ async function profile(m) {
       <label class="fld"><span>${t('address')}</span><textarea name="address" rows="2">${esc(pr.address || '')}</textarea></label>
       <button class="btn">${t('save')}</button></form></details>` : ''}
     <div class="setrow"><span>${UI.globe}${t('lang')}</span><div class="seg"><button data-lang="uz" class="${S.lang === 'uz' ? 'on' : ''}">O'zbekcha</button><button data-lang="ru" class="${S.lang === 'ru' ? 'on' : ''}">Русский</button></div></div>
-    <div class="setrow"><span>${UI.moon}${t('theme')}</span><div class="seg">${['light', 'dark', 'auto'].map(x => `<button data-theme="${x}" class="${S.theme === x ? 'on' : ''}">${t(x)}</button>`).join('')}</div></div>
+    <div class="setrow"><span>${UI.moon}${t('theme')}</span><div class="seg">${['light', 'dark', 'auto'].map(x => `<button data-set-theme="${x}" class="${S.theme === x ? 'on' : ''}">${t(x)}</button>`).join('')}</div></div>
     ${!standalone && !TG ? `<button class="btn ghost full" data-act="install">${UI.install}${t('install')}</button>` : ''}
     <div class="menu small">
       ${S.isSeller ? `<a href="#/admin">${UI.store}<span>${t('sellerPanel')}</span>›</a><a href="#" data-act="logout">${UI.back}<span>${t('logout')}</span></a>`
         : `<a href="#/login">${UI.store}<span>${t('sellerLogin')}</span>›</a>`}
     </div></div>`;
   m.addEventListener('click', async e => {
-    const l = e.target.closest('[data-lang]'); if (l) setLang(l.dataset.lang);
-    const th = e.target.closest('[data-theme]'); if (th) { S.theme = th.dataset.theme; lsSet('theme', S.theme); applyTheme(); render(); }
+    const l = e.target.closest('button[data-lang]'); if (l) setLang(l.dataset.lang);
+    const th = e.target.closest('[data-set-theme]'); if (th) { S.theme = th.dataset.setTheme; lsSet('theme', S.theme); applyTheme(); render(); }
     if (e.target.closest('[data-act=install]')) {
       if (deferredInstall) { deferredInstall.prompt(); deferredInstall = null; }
       else alert(S.lang === 'ru' ? 'iPhone: «Поделиться» → «На экран Домой». Android: меню браузера → «Установить приложение».' : 'iPhone: «Ulashish» → «Bosh ekranga». Android: brauzer menyusi → «Ilovani o\'rnatish».');
@@ -762,7 +765,7 @@ async function login(m) {
 function waitFor(fn, ms) { return new Promise(res => { const t0 = Date.now(); const i = setInterval(() => { if (fn() || Date.now() - t0 > ms) { clearInterval(i); res(); } }, 100); }); }
 
 /* ================= sheet / lightbox / confetti ================= */
-export function openSheet(html) { const s = $('#sheet'); $('.sheet-card', s).innerHTML = html; s.hidden = false; requestAnimationFrame(() => s.classList.add('open')); document.body.style.overflow = 'hidden'; }
+export function openSheet(html) { const s = $('#sheet'); const card = $('.sheet-card', s); card.onclick = null; card.innerHTML = html; s.hidden = false; requestAnimationFrame(() => s.classList.add('open')); document.body.style.overflow = 'hidden'; }
 export function closeSheet() { const s = $('#sheet'); if (!s || s.hidden) return; s.classList.remove('open'); document.body.style.overflow = ''; setTimeout(() => s.hidden = true, 200); }
 export function lightbox(urls, i = 0) {
   const lb = $('#lb');

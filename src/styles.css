@@ -495,3 +495,19 @@ html,body{overflow-x:clip}
 
 .sbox input[type=search]{border:0!important;background:transparent!important;padding:0 8px!important;border-radius:0!important;height:100%}
 .cbody .btn{max-width:100%;overflow:hidden;min-width:0}
+
+.phx,.phm,.phmain{width:32px!important;height:32px!important}
+@media(max-width:1000px){.pmeta a{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.3}}
+@media(max-width:1000px){.prow{grid-template-areas:'img meta meta' 'img price sw' 'edit edit act'!important;row-gap:8px}.prow>.sw{align-self:center}}
+.pprice2 b,.pprice2 s{white-space:nowrap}
+@media(max-width:1000px){
+  .prow{display:flex!important;flex-wrap:wrap;align-items:center;gap:8px 12px}
+  .prow>.pimg{flex:none}
+  .prow>.pmeta{flex:1 1 0;min-width:0}
+  .prow>.pprice2{flex:1 0 calc(100% - 70px);min-width:0}
+  .prow>.sw{flex:none}
+  .prow>.stock{display:none}
+  .prow>.sedit{flex:none}
+  .prow>.pact{margin-left:auto;flex:none}
+}
+@media(max-width:1000px){.prow>.pimg{order:1}.prow>.pmeta{order:2}.prow>.pprice2{order:3}.prow>.sw{order:4}.prow>.sedit{order:5}.prow>.pact{order:6}}

@@ -83,9 +83,10 @@ async function dash(el) {
   el.addEventListener('click', async e => {
     const b = e.target.closest('[data-restock]'); if (!b) return;
     const n = +b.previousElementSibling.value || 0; const p = data.prod(b.dataset.restock); if (!p || n <= 0) return;
-    const { error } = await sb.from('products').update({ stock: p.stock + n }).eq('id', p.id);
-    if (error) return toast(errText(error), 'bad');
-    p.stock += n; toast(a('Zaxira yangilandi', 'Остаток обновлён'), 'ok'); dash(el);
+    b.disabled = true;
+    const { data: v, error } = await sb.rpc('adjust_stock', { p_product: p.id, p_delta: n });
+    if (error) { b.disabled = false; return toast(errText(error), 'bad'); }
+    p.stock = v; toast(a('Zaxira yangilandi', 'Остаток обновлён') + `: ${v}`, 'ok'); dash(el);
   });
 }
 
@@ -204,15 +205,31 @@ async function products(el, args, q) {
   $('#psq').addEventListener('input', debounce(e => { f.text = e.target.value.trim(); draw(); }, 150));
   $('#pcat').onchange = e => { f.cat = e.target.value; draw(); };
   $('#pst').onchange = e => { f.st = e.target.value; draw(); };
-  const saveStock = debounce(async (id, v) => {
-    const { error } = await sb.from('products').update({ stock: v }).eq('id', id);
-    if (error) return toast(errText(error), 'bad');
-    const p = data.prod(id); if (p) p.stock = v; toast(a('Zaxira saqlandi', 'Остаток сохранён') + `: ${v}`, 'ok');
+  // stock edits: +/- send a delta (safe if a customer buys at the same moment); typing sets the exact number
+  const showStock = (id, v) => {
+    const p = data.prod(id); if (p) p.stock = v;
+    const inp = $(`[data-stock="${id}"]`, el); if (inp && document.activeElement !== inp) inp.value = v;
     const row = $(`.prow[data-id="${id}"] .stock`, el); if (row) { const si = stockInfo(v); row.className = 'stock ' + si.cls; row.textContent = si.txt; }
-  }, 500);
+  };
+  const pend = {}; // per product: { delta, timer, set }
+  const flush = async id => {
+    const x = pend[id]; delete pend[id]; if (!x) return;
+    let res;
+    if (x.set != null) res = await sb.from('products').update({ stock: x.set }).eq('id', id).select('stock').single().then(r => ({ data: r.data && r.data.stock, error: r.error }));
+    else if (x.delta) res = await sb.rpc('adjust_stock', { p_product: id, p_delta: x.delta });
+    else return;
+    if (res.error) return toast(errText(res.error), 'bad');
+    showStock(id, res.data); toast(a('Zaxira saqlandi', 'Остаток сохранён') + `: ${res.data}`, 'ok');
+  };
+  const queue = (id, patch) => {
+    const x = pend[id] || (pend[id] = { delta: 0, set: null });
+    if ('set' in patch) { x.set = patch.set; x.delta = 0; } else if (x.set != null) x.set = Math.max(0, x.set + patch.delta); else x.delta += patch.delta;
+    clearTimeout(x.timer); x.timer = setTimeout(() => flush(id), 600);
+  };
+  ctx.onCleanup(() => Object.keys(pend).forEach(id => { clearTimeout(pend[id].timer); flush(+id); }));
   el.addEventListener('click', async e => {
     const d = e.target.closest('[data-d]');
-    if (d) { const inp = $('input', d.parentElement); inp.value = Math.max(0, (+inp.value || 0) + +d.dataset.d); saveStock(+inp.dataset.stock, +inp.value); }
+    if (d) { const inp = $('input', d.parentElement); const nv = Math.max(0, (+inp.value || 0) + +d.dataset.d); const delta = nv - (+inp.value || 0); inp.value = nv; if (delta) queue(+inp.dataset.stock, { delta }); }
     const dup = e.target.closest('[data-dup]');
     if (dup) {
       const p = data.prod(dup.dataset.dup); const { id, created_at, updated_at, sold, rating, reviews_count, ...rest } = p;
@@ -222,7 +239,7 @@ async function products(el, args, q) {
     }
     const x = e.target.closest('[data-x=export]'); if (x) exportXlsx();
   });
-  el.addEventListener('input', e => { const s = e.target.closest('[data-stock]'); if (s && s.value !== '') saveStock(+s.dataset.stock, Math.max(0, +s.value)); });
+  el.addEventListener('input', e => { const s = e.target.closest('[data-stock]'); if (s && s.value !== '') queue(+s.dataset.stock, { set: Math.max(0, Math.round(+s.value)) }); });
   el.addEventListener('change', async e => {
     const s = e.target.closest('[data-active]');
     if (s) { const { error } = await sb.from('products').update({ is_active: s.checked }).eq('id', s.dataset.active); if (error) return toast(errText(error), 'bad'); data.prod(s.dataset.active).is_active = s.checked; draw(); toast(t('saved'), 'ok'); }

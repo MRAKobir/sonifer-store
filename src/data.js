@@ -211,6 +211,7 @@ export async function placeOrder(form) {
   });
   if (error) throw error;
   S.cart = {}; S.promo = null; lsSet('cart', {}); emit('cart');
+  loadCatalog().then(() => emit('products')).catch(() => {}); // fresh stock right away, even if live updates lag
   S.profile = { ...(S.profile || {}), name: form.name, phone: form.phone, region: form.region, address: form.address };
   return data;
 }
