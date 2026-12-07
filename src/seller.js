@@ -284,7 +284,7 @@ async function product(el, args) {
   let photos = [...(p.photos || [])], specs = (p.specs || []).map(s => ({ ...s })), video = p.video_url || null;
   const sale = p.sale_ends ? new Date(new Date(p.sale_ends) - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 16) : '';
   el.innerHTML = `<a href="#/admin/products" class="backl">${UI.back}${a('Mahsulotlar', 'Товары')}</a>
-    <div class="ahead"><h1 class="ph">${isNew ? a('Yangi mahsulot', 'Новый товар') : esc(p.title_uz)}</h1>${!isNew ? `<a class="btn ghost sm" href="#/p/${p.id}">${UI.eye}${a('Saytda ko\'rish', 'На сайте')}</a>` : ''}</div>
+    <div class="ahead"><h1 class="ph">${isNew ? a('Yangi mahsulot', 'Новый товар') : esc(p.title_uz)}</h1>${!isNew ? `<div class="row gap wrapr"><button type="button" class="btn ghost sm" id="chpost">📢 ${a('Kanalga joylash', 'В канал')}</button><a class="btn ghost sm" href="#/p/${p.id}">${UI.eye}${a('Saytda ko\'rish', 'На сайте')}</a></div>` : ''}</div>
     <form id="pf" class="a2 wide" novalidate>
       <div>
         <div class="acard"><h3>${a('Rasmlar', 'Фото')} <span class="muted small">${a('birinchisi asosiy · 10 tagacha', 'первое — главное · до 10')}</span></h3>
@@ -358,6 +358,19 @@ async function product(el, args) {
     if (e.target.closest('#addspec')) { specs.push({ k: '', kr: '', v: '' }); drawSpecs(); }
     const rs = e.target.closest('[data-rmsp]'); if (rs) { specs.splice(+rs.dataset.rmsp, 1); drawSpecs(); }
     const ic = e.target.closest('.icons label'); if (ic) { $$('.icons label', el).forEach(x => x.classList.toggle('on', x === ic)); }
+    if (e.target.closest('#chpost')) {
+      if (!S.settings.tg_channel) return toast(a('Avval Do\'kon → Telegram bo\'limida kanalni kiriting', 'Сначала укажите канал в Магазин → Telegram'), 'warn');
+      if (!confirm(a(`«${p.title_uz}» ${S.settings.tg_channel} kanaliga joylansinmi?`, `Опубликовать «${p.title_uz}» в ${S.settings.tg_channel}?`))) return;
+      const b = $('#chpost'); b.disabled = true;
+      try {
+        const r = await data.tgCall('channel_post', { product_id: p.id });
+        toast(a('Kanalga joylandi ✓', 'Опубликовано ✓'), 'ok'); if (r.link) window.open(r.link, '_blank');
+      } catch (err) {
+        const m = err.message || '';
+        toast(/not enough rights|administrator|chat not found|CHAT_WRITE|member/i.test(m) ? a('Bot kanalda admin emas. Do\'kon → Telegram bo\'limiga qarang.', 'Бот не админ канала. См. Магазин → Telegram.') : m, 'bad');
+      }
+      b.disabled = false;
+    }
     if (e.target.closest('#pdel')) {
       if (!confirm(a('Mahsulot o\'chirilsinmi? Buni qaytarib bo\'lmaydi. Yashirish uchun «Saytda ko\'rsatish»ni o\'chiring.', 'Удалить товар? Это необратимо. Чтобы скрыть, снимите «Показывать на сайте».'))) return;
       const { error } = await sb.from('products').delete().eq('id', p.id);
@@ -485,6 +498,7 @@ async function promos(el) {
 async function store(el) {
   const st = S.settings || {};
   el.innerHTML = `<h1 class="ph">${a('Do\'kon sozlamalari', 'Настройки магазина')}</h1>
+    <div class="acard" id="tgc"><h3>${UI.tg} Telegram</h3><div id="tgbody"><div class="skel" style="height:80px"></div></div></div>
     <form class="acard" id="sf"><h3>${a('Ma\'lumotlar', 'Данные')}</h3>
       <div class="row2"><label class="fld"><span>${a('Do\'kon nomi', 'Название')}</span><input name="store_name" value="${esc(st.store_name || '')}"></label>
       <label class="fld"><span>${t('phone')}</span><input name="phone" value="${esc(st.phone || '')}"></label></div>
@@ -516,7 +530,57 @@ async function store(el) {
   const drawC = () => {
     $('#cl').innerHTML = S.cats.map(c => `<div class="crow"><span class="ci">${ICONS[c.icon] || ICONS.box}</span><div class="cn"><b>${esc(c.name_uz)}</b><span class="muted small">${esc(c.name_ru)}</span></div><span class="muted small nowrap">${S.products.filter(p => p.category_id === c.id).length} ${a('ta', 'шт')}</span><button class="ib" data-cdel="${c.id}" title="${a('O\'chirish', 'Удалить')}">${UI.trash}</button></div>`).join('');
   };
-  drawB(); drawC();
+  drawB(); drawC(); drawTg();
+  async function drawTg() {
+    const box = $('#tgbody'); if (!box) return;
+    let info = {};
+    try { info = await data.tgCall('bot_info'); } catch (e) { info = { error: e.message }; }
+    const { data: chats } = await sb.from('tg_sellers').select('*').order('created_at');
+    const ch = info.channel;
+    const chStat = !S.settings.tg_channel ? '' : !ch ? '' : !ch.ok
+      ? `<p class="chstat bad">✗ ${a('Kanal topilmadi yoki bot unga qo\'shilmagan', 'Канал не найден или бот не добавлен')}</p>`
+      : ch.admin ? `<p class="chstat ok">✓ ${a('Bot «' + esc(ch.title) + '» kanalida admin — mahsulotlarni joylash mumkin', 'Бот — админ канала «' + esc(ch.title) + '», можно публиковать')}</p>`
+        : `<p class="chstat warn">⚠ ${a('Bot kanalda bor, lekin admin emas — «Xabar joylash» huquqini bering', 'Бот в канале, но не админ — дайте право «Публикация сообщений»')}</p>`;
+    box.innerHTML = `
+      ${info.error ? `<p class="chstat bad">${esc(info.error)}</p>` : `<p>Bot: <a href="https://t.me/${esc(info.bot)}" target="_blank" rel="noopener"><b>@${esc(info.bot)}</b></a></p>`}
+      <h4>${a('Buyurtma xabarlari keladigan Telegramlar', 'Telegram для уведомлений о заказах')}</h4>
+      <div class="tglist">${(chats || []).length ? chats.map(c => `<div class="tgrow">${UI.tg}<b>${esc(c.name || c.chat_id)}</b><span class="muted small">${dateFmt(c.created_at, false)}</span><button class="ib" data-tgdel="${c.chat_id}" title="${a('Uzish', 'Отключить')}">${UI.trash}</button></div>`).join('')
+        : `<p class="muted small">${a('Hali ulanmagan — yangi buyurtmalar Telegramga kelmaydi.', 'Пока не подключено — уведомления не приходят.')}</p>`}</div>
+      <div class="row gap wrapr"><button class="btn sm" id="tglink">${UI.tg}${a('Telegramni ulash', 'Подключить Telegram')}</button><a class="btn ghost sm" id="tglinkgo" target="_blank" rel="noopener" hidden>${a('Telegramda ochish', 'Открыть в Telegram')} →</a></div>
+      <p class="muted small">${a('Bosing → Telegram ochiladi → «Start». Shundan keyin yangi buyurtma, mijoz xabari va bekor qilishlar shu Telegramga keladi, buyurtmani u yerdan tasdiqlash mumkin. Bir nechta xodimni ulash mumkin.', 'Нажмите → откроется Telegram → «Старт». После этого новые заказы, сообщения и отмены будут приходить туда, заказ можно подтвердить прямо в Telegram. Можно подключить несколько сотрудников.')}</p>
+      <h4>${a('Telegram kanal', 'Telegram-канал')}</h4>
+      <form id="chf" class="row gap"><input name="tg_channel" placeholder="@Sonifer_Uzb" value="${esc(S.settings.tg_channel || '')}"><button class="btn sm">${a('Saqlash', 'Сохранить')}</button></form>
+      ${chStat}
+      <ol class="steps"><li>${a('Kanal → Sozlamalar → Administratorlar → «Admin qo\'shish»', 'Канал → Настройки → Администраторы → «Добавить»')}</li><li>${a('Qidiruvga', 'Найдите')} <b>@${esc(info.bot || 'bot')}</b> ${a('yozing va «Xabar joylash» huquqini bering', 'и дайте право «Публикация сообщений»')}</li><li>${a('Kanal nomini shu yerga kiriting va saqlang', 'Введите адрес канала здесь и сохраните')}</li></ol>`;
+  }
+  el.addEventListener('click', async e => {
+    if (e.target.closest('#tglink')) {
+      const b = $('#tglink'); b.disabled = true;
+      try {
+        const r = await data.tgCall('seller_link'); const go = $('#tglinkgo'); go.href = r.url; go.hidden = false;
+        try { window.open(r.url, '_blank'); } catch {}
+        const n0 = $$('.tgrow', el).length; let tries = 0;
+        const iv = setInterval(async () => {
+          const { count } = await sb.from('tg_sellers').select('chat_id', { count: 'exact', head: true });
+          if ((count || 0) > n0 || ++tries > 60) { clearInterval(iv); if ((count || 0) > n0) { toast(a('Telegram ulandi ✓', 'Telegram подключён ✓'), 'ok'); drawTg(); } }
+        }, 3000);
+        ctx.onCleanup(() => clearInterval(iv));
+      } catch (err) { toast(err.message, 'bad'); }
+      b.disabled = false;
+    }
+    const d = e.target.closest('[data-tgdel]');
+    if (d && confirm(a('Bu Telegram uzilsinmi? Unga buyurtma xabarlari kelmaydi.', 'Отключить этот Telegram? Уведомления перестанут приходить.'))) {
+      const { error } = await sb.from('tg_sellers').delete().eq('chat_id', d.dataset.tgdel); if (error) return toast(errText(error), 'bad'); drawTg();
+    }
+  });
+  el.addEventListener('submit', async e => {
+    if (e.target.id !== 'chf') return; e.preventDefault(); e.stopImmediatePropagation();
+    let v = e.target.tg_channel.value.trim().replace(/^https?:\/\/t\.me\//, '').replace(/^t\.me\//, '');
+    if (v && !v.startsWith('@') && !/^-?\d+$/.test(v)) v = '@' + v;
+    const { error } = await sb.from('settings').update({ tg_channel: v || null }).eq('id', 1);
+    if (error) return toast(errText(error), 'bad');
+    S.settings.tg_channel = v || null; toast(t('saved'), 'ok'); drawTg();
+  }, true);
   el.addEventListener('submit', async e => {
     e.preventDefault(); const f = e.target; const v = Object.fromEntries(new FormData(f));
     let error;

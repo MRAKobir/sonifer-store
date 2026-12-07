@@ -481,6 +481,7 @@ async function checkout(m) {
   m.innerHTML = `<a href="#/cart" class="backl">${UI.back}${t('cart')}</a><h1 class="ph">${t('checkout')}</h1>
     <form class="cartwrap" id="cof" novalidate>
       <div class="clist">
+        ${!TG && !data.isTgUser() ? `<div class="tgcard sm">${UI.tg}<span>${t('tgCheckout')}</span><button type="button" class="btn ghost sm" data-act="tglogin">${t('login')}</button></div>` : ''}
         <fieldset class="fs"><legend>${t('yourData')}</legend>
           <label class="fld"><span>${t('name')}</span><input name="name" required autocomplete="name" value="${esc(pr.name || (TG && TG.initDataUnsafe.user ? [TG.initDataUnsafe.user.first_name, TG.initDataUnsafe.user.last_name].filter(Boolean).join(' ') : ''))}"></label>
           <label class="fld"><span>${t('phone')}</span><input name="phone" required type="tel" inputmode="tel" autocomplete="tel" placeholder="+998 __ ___ __ __" value="${esc(pr.phone || '+998 ')}"></label>
@@ -709,6 +710,8 @@ async function profile(m) {
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   m.innerHTML = `<div class="prof">
     <div class="phero"><div class="ava">${esc((pr.name || '?').slice(0, 1).toUpperCase())}</div><div><h1>${pr.name ? esc(pr.name) : t('hello') + '!'}</h1><span class="muted">${esc(pr.phone || '')}</span></div></div>
+    ${data.isTgUser() ? `<div class="tgcard ok">${UI.tg}<div><b>${t('tgLinked')}${S.profile.tg_username ? ' · @' + esc(S.profile.tg_username) : ''}</b><span>${t('tgLinkedSub')}</span></div></div>`
+      : (S.isSeller ? '' : `<div class="tgcard">${UI.tg}<div><b>${t('tgLogin')}</b><span>${t('tgWhy')}</span></div><button class="btn sm" data-act="tglogin">${t('login')}</button></div>`)}
     <div class="menu">
       <a href="#/orders">${UI.box}<span>${t('orders')}</span>›</a>
       <a href="#/fav">${UI.heart}<span>${t('fav')}</span><b>${S.favs.size || ''}</b>›</a>
@@ -725,8 +728,8 @@ async function profile(m) {
     <div class="setrow"><span>${UI.moon}${t('theme')}</span><div class="seg">${['light', 'dark', 'auto'].map(x => `<button data-set-theme="${x}" class="${S.theme === x ? 'on' : ''}">${t(x)}</button>`).join('')}</div></div>
     ${!standalone && !TG ? `<button class="btn ghost full" data-act="install">${UI.install}${t('install')}</button>` : ''}
     <div class="menu small">
-      ${S.isSeller ? `<a href="#/admin">${UI.store}<span>${t('sellerPanel')}</span>›</a><a href="#" data-act="logout">${UI.back}<span>${t('logout')}</span></a>`
-        : `<a href="#/login">${UI.store}<span>${t('sellerLogin')}</span>›</a>`}
+      ${S.isSeller ? `<a href="#/admin">${UI.store}<span>${t('sellerPanel')}</span>›</a>` : `<a href="#/login">${UI.store}<span>${t('sellerLogin')}</span>›</a>`}
+      ${!data.isGuest() && !TG ? `<a href="#" data-act="logout">${UI.back}<span>${t('logout')}</span></a>` : ''}
     </div></div>`;
   m.addEventListener('click', async e => {
     const l = e.target.closest('button[data-lang]'); if (l) setLang(l.dataset.lang);
@@ -745,7 +748,8 @@ async function profile(m) {
   });
 }
 function setLang(l) {
-  S.lang = l; lsSet('lang', l); applyTheme(); shell(); render();
+  S.lang = l; lsSet('lang', l);
+  if (S.user && !data.isGuest()) sb.from('profiles').update({ lang: l }).eq('id', S.user.id).then(() => {}); applyTheme(); shell(); render();
 }
 
 async function login(m) {
@@ -763,6 +767,26 @@ async function login(m) {
   });
 }
 function waitFor(fn, ms) { return new Promise(res => { const t0 = Date.now(); const i = setInterval(() => { if (fn() || Date.now() - t0 > ms) { clearInterval(i); res(); } }, 100); }); }
+
+/* ================= Telegram login (browser) ================= */
+async function openTgLogin() {
+  openSheet(`<div class="shd"><h3>${t('tgLogin')}</h3><button class="ib" data-act="sheet-close">${UI.close}</button></div>
+    <div class="sbody tglog"><div class="tgbig">${UI.tg}</div><p id="tgmsg" class="pre">${t('tgPreparing')}</p>
+    <a class="btn lg full" id="tgopen" target="_blank" rel="noopener" hidden>${UI.tg}${t('tgOpen')}</a>
+    <p class="muted small" id="tgwait" hidden>${t('tgWaiting')}</p><p class="muted small">${t('tgHint')}</p></div>`);
+  let stop = null;
+  const sheet = $('#sheet');
+  const obs = new MutationObserver(() => { if (sheet.hidden) { if (stop) stop(); obs.disconnect(); } });
+  obs.observe(sheet, { attributes: true, attributeFilter: ['hidden'] });
+  try {
+    const r = await data.tgLoginStart();
+    const a = $('#tgopen'); if (!a) return;
+    a.href = r.url; a.hidden = false; $('#tgmsg').textContent = t('tgStep');
+    a.addEventListener('click', () => { const w = $('#tgwait'); if (w) w.hidden = false; });
+    stop = data.tgLoginPoll(r.code, () => { closeSheet(); toast(t('tgDone'), 'ok'); render(); },
+      () => { const el = $('#tgmsg'); if (el) el.textContent = t('tgExpired'); const o = $('#tgopen'); if (o) o.hidden = true; });
+  } catch (e) { const el = $('#tgmsg'); if (el) el.textContent = errText(e); }
+}
 
 /* ================= sheet / lightbox / confetti ================= */
 export function openSheet(html) { const s = $('#sheet'); const card = $('.sheet-card', s); card.onclick = null; card.innerHTML = html; s.hidden = false; requestAnimationFrame(() => s.classList.add('open')); document.body.style.overflow = 'hidden'; }
@@ -792,6 +816,7 @@ document.addEventListener('click', async e => {
   const id = a.dataset.id, act = a.dataset.act;
   if (act === 'sheet-close') { closeSheet(); return; }
   if (act === 'lang') { setLang(S.lang === 'uz' ? 'ru' : 'uz'); return; }
+  if (act === 'tglogin') { openTgLogin(); return; }
   if (act === 'fav') { e.preventDefault(); const on = data.toggleFav(id); if (on) toast(S.lang === 'ru' ? 'Добавлено в избранное' : 'Saralanganlarga qo\'shildi', 'ok'); a.classList.toggle('on', on); if (a.classList.contains('favb')) a.innerHTML = on ? UI.heartFill : UI.heart; else a.innerHTML = (on ? UI.heartFill : UI.heart) + t('fav'); updateBadges(); return; }
   if (act === 'add') { data.addToCart(id); pulseCart(); if (TG) try { TG.HapticFeedback.impactOccurred('light'); } catch {} afterCartChange(); return; }
   if (act === 'inc') { data.addToCart(id); afterCartChange(); return; }

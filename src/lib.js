@@ -66,6 +66,11 @@ const D = {
     err: 'Xatolik yuz berdi. Qayta urinib ko\'ring.', outOfStockErr: 'Ba\'zi mahsulotlar tugab qoldi — savat yangilandi',
     saved: 'Saqlandi', back: 'Orqaga', close: 'Yopish', qty: 'Soni', pcs: 'ta', offline: 'Internet yo\'q — saqlangan sahifa ko\'rsatilmoqda',
     myData: 'Mening ma\'lumotlarim', save: 'Saqlash', since: 'Mijoz', hello: 'Salom',
+    tgLogin: 'Telegram orqali kirish', tgPreparing: 'Tayyorlanmoqda…', tgOpen: 'Telegramni ochish',
+    tgStep: '1) «Telegramni ochish»ni bosing\n2) Botda «Start», keyin «Ha, kiraman»ni bosing\n3) Shu sahifaga qayting — avtomatik kirasiz',
+    tgHint: 'Parol ham, SMS ham kerak emas.', tgDone: 'Telegram orqali kirdingiz ✓', tgExpired: 'Vaqt tugadi. Qaytadan urinib ko\'ring.',
+    tgLinked: 'Telegram ulangan', tgLinkedSub: 'Buyurtma holati va sotuvchi javoblari Telegramga keladi',
+    tgWhy: 'Buyurtmalar va chat istalgan telefonda saqlanadi, holati Telegramga keladi', tgCheckout: 'Buyurtma holatini Telegramda oling', tgWaiting: 'Telegramda tasdiqlashingizni kutyapmiz…',
   },
   ru: {
     search: 'Искать товары', home: 'Главная', catalog: 'Каталог', cart: 'Корзина', fav: 'Избранное',
@@ -108,6 +113,11 @@ const D = {
     err: 'Произошла ошибка. Попробуйте ещё раз.', outOfStockErr: 'Некоторые товары закончились — корзина обновлена',
     saved: 'Сохранено', back: 'Назад', close: 'Закрыть', qty: 'Кол-во', pcs: 'шт', offline: 'Нет интернета — показана сохранённая страница',
     myData: 'Мои данные', save: 'Сохранить', since: 'Клиент', hello: 'Здравствуйте',
+    tgLogin: 'Войти через Telegram', tgPreparing: 'Подготовка…', tgOpen: 'Открыть Telegram',
+    tgStep: '1) Нажмите «Открыть Telegram»\n2) В боте нажмите «Старт», затем «Да, войти»\n3) Вернитесь на эту страницу — вход произойдёт сам',
+    tgHint: 'Ни пароль, ни SMS не нужны.', tgDone: 'Вы вошли через Telegram ✓', tgExpired: 'Время вышло. Попробуйте ещё раз.',
+    tgLinked: 'Telegram подключён', tgLinkedSub: 'Статус заказа и ответы продавца приходят в Telegram',
+    tgWhy: 'Заказы и чат сохраняются на любом телефоне, статус приходит в Telegram', tgCheckout: 'Получайте статус заказа в Telegram', tgWaiting: 'Ждём подтверждения в Telegram…',
   },
 };
 export function t(k, ...a) { const v = (D[S.lang] || D.uz)[k] ?? D.uz[k] ?? k; return typeof v === 'function' ? v(...a) : v; }

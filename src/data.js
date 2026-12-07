@@ -5,20 +5,72 @@ export function onChange(fn) { listeners.add(fn); return () => listeners.delete(
 export function emit(kind, payload) { listeners.forEach(fn => { try { fn(kind, payload); } catch (e) { console.error(e); } }); }
 
 /* ---------- auth ---------- */
+/* Telegram Mini App context (opened from the bot) */
+export const TGW = (window.Telegram && window.Telegram.WebApp && window.Telegram.WebApp.initData) ? window.Telegram.WebApp : null;
+const tgUserId = () => (TGW && TGW.initDataUnsafe && TGW.initDataUnsafe.user ? TGW.initDataUnsafe.user.id : null);
+
 export async function initAuth() {
   const { data: { session } } = await sb.auth.getSession();
   if (session) S.user = session.user;
-  else {
+  else if (TGW) { await tgWebAppLogin().catch(e => console.warn('tg login', e)); }
+  if (!S.user) {
     const { data, error } = await sb.auth.signInAnonymously();
     if (error) { S.authError = error.message; console.warn('anon sign-in', error.message); }
     else S.user = data.user;
   }
   await afterAuth();
+  // inside Telegram: make sure we are logged in as *this* Telegram user (not a leftover anonymous one)
+  if (TGW && !S.isSeller && tgUserId() && (!S.profile || Number(S.profile.tg_id) !== Number(tgUserId()))) {
+    await tgWebAppLogin().catch(e => console.warn('tg login', e));
+  }
   sb.auth.onAuthStateChange((ev, session) => {
     const prev = S.user && S.user.id;
     S.user = session ? session.user : null;
-    if ((S.user && S.user.id) !== prev) afterAuth().then(() => emit('auth'));
+    if ((S.user && S.user.id) !== prev) setTimeout(() => afterAuth().then(() => emit('auth')), 0);
   });
+}
+async function exchange(token_hash) {
+  const { data, error } = await sb.auth.verifyOtp({ token_hash, type: 'email' });
+  if (error) throw error;
+  S.user = data.user; await afterAuth();
+}
+export async function tgWebAppLogin() {
+  const { data, error } = await sb.functions.invoke('tg', { body: { action: 'webapp_login', initData: TGW.initData } });
+  if (error || !data || !data.token_hash) throw error || new Error('no token');
+  await exchange(data.token_hash);
+}
+/* Browser: open the bot, user taps "Ha, kiraman", we poll until confirmed */
+export async function tgLoginStart() {
+  const { data, error } = await sb.functions.invoke('tg', { body: { action: 'login_start' } });
+  if (error || !data || !data.url) throw error || new Error('no url');
+  return data; // {code, url}
+}
+export function tgLoginPoll(code, onDone, onFail) {
+  let stop = false; const t0 = Date.now();
+  const tick = async () => {
+    if (stop) return;
+    if (Date.now() - t0 > 10 * 60e3) return onFail('expired');
+    try {
+      const { data } = await sb.functions.invoke('tg', { body: { action: 'login_poll', code } });
+      if (data && data.status === 'ok') { await exchange(data.token_hash); emit('auth'); return onDone(); }
+      if (data && data.status === 'expired') return onFail('expired');
+    } catch (e) { /* network blip: keep trying */ }
+    setTimeout(tick, 2000);
+  };
+  setTimeout(tick, 1500);
+  return () => { stop = true; };
+}
+export const isTgUser = () => !!(S.profile && S.profile.tg_id);
+export const isGuest = () => !S.user || !!S.user.is_anonymous;
+/* seller: Telegram tools */
+export async function tgCall(action, extra = {}) {
+  const { data, error } = await sb.functions.invoke('tg', { body: { action, ...extra } });
+  if (error) {
+    let msg = error.message;
+    try { const j = await error.context.json(); msg = j.error || msg; } catch {}
+    throw new Error(msg);
+  }
+  return data;
 }
 async function afterAuth() {
   S.isSeller = false; S.profile = null;
@@ -39,6 +91,7 @@ export async function sellerLogin(email, password) {
 }
 export async function logout() {
   await sb.auth.signOut();
+  S.profile = null; S.isSeller = false;
   S.cart = {}; lsSet('cart', {}); S.favs = new Set(); lsSet('favs', []);
   const { data, error } = await sb.auth.signInAnonymously();
   if (!error) S.user = data.user;
