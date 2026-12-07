@@ -448,11 +448,12 @@ async function promos(el) {
       <div class="row4"><label class="fld"><span>${a('Kod', 'Код')}</span><input name="code" required placeholder="YANGI10" style="text-transform:uppercase"></label>
       <label class="fld"><span>${a('Chegirma %', 'Скидка %')}</span><input name="percent" type="number" min="1" max="90" required value="10"></label>
       <label class="fld"><span>${a('Minimal summa', 'Мин. сумма')}</span><input name="min_total" type="number" min="0" value="0"></label>
-      <label class="fld"><span>${a('Amal qilish muddati', 'Действует до')}</span><input name="expires_at" type="date"></label></div>
+      <label class="fld"><span>${a('Amal qilish muddati', 'Действует до')} <em class="muted">(${a('ixtiyoriy', 'необязательно')})</em></span><input name="expires_at" type="date"></label></div>
       <button class="btn">${UI.plus}${a('Qo\'shish', 'Добавить')}</button></form>
-    <div class="acard">${(ps || []).length ? `<table class="tbl"><tr><th>${a('Kod', 'Код')}</th><th>%</th><th>${a('Min.', 'Мин.')}</th><th>${a('Muddat', 'Срок')}</th><th>${a('Ishlatildi', 'Использован')}</th><th>${a('Faol', 'Активен')}</th><th></th></tr>
-      ${ps.map(p => `<tr><td><b>${esc(p.code)}</b></td><td>${p.percent}%</td><td>${money(p.min_total)}</td><td>${p.expires_at ? dateFmt(p.expires_at, false) : '∞'}</td><td>${p.uses}</td>
-      <td><label class="sw"><input type="checkbox" data-pact="${esc(p.code)}" ${p.active ? 'checked' : ''}><i></i></label></td><td><button class="ib" data-pdel="${esc(p.code)}">${UI.trash}</button></td></tr>`).join('')}</table>` : `<p class="muted">—</p>`}</div>`;
+    <div class="acard"><h3>${a('Mavjud promokodlar', 'Действующие промокоды')}</h3>${(ps || []).length ? ps.map(p => `<div class="promorow ${p.active ? '' : 'off'}">
+      <div class="pcode"><b>${esc(p.code)}</b><span class="pbadge">−${p.percent}%</span></div>
+      <div class="pmeta2"><span>${a('Min.', 'Мин.')} ${money(p.min_total)}</span><span>${p.expires_at ? a('gacha', 'до') + ' ' + dateFmt(p.expires_at, false) : a('Muddatsiz', 'Бессрочно')}</span><span>${a('Ishlatildi', 'Использован')}: ${p.uses}</span></div>
+      <div class="pctl"><label class="sw" title="${a('Faol', 'Активен')}"><input type="checkbox" data-pact="${esc(p.code)}" ${p.active ? 'checked' : ''}><i></i></label><button class="ib" data-pdel="${esc(p.code)}" title="${a('O\'chirish', 'Удалить')}">${UI.trash}</button></div></div>`).join('') : `<p class="muted">—</p>`}</div>`;
   $('#prf').addEventListener('submit', async e => {
     e.preventDefault(); const v = Object.fromEntries(new FormData(e.target));
     const { error } = await sb.from('promos').insert({ code: v.code.trim().toUpperCase().replace(/\s/g, ''), percent: +v.percent, min_total: +v.min_total || 0, expires_at: v.expires_at ? new Date(v.expires_at + 'T23:59:59').toISOString() : null });
@@ -480,7 +481,10 @@ async function store(el) {
     <div class="acard"><h3>${a('Bannerlar (bosh sahifa)', 'Баннеры (главная)')}</h3><div id="bl"></div>
       <button class="btn ghost sm" id="addb">${UI.plus}${a('Banner qo\'shish', 'Добавить баннер')}</button></div>
     <div class="acard"><h3>${t('cats')}</h3><div id="cl"></div>
-      <form class="row gap" id="cf"><input name="name_uz" placeholder="${a('Nomi (uz)', 'Название (уз)')}" required><input name="name_ru" placeholder="${a('Nomi (ru)', 'Название (ру)')}" required><select name="icon">${ICON_KEYS.map(k => `<option>${k}</option>`).join('')}</select><button class="btn sm">${UI.plus}</button></form></div>
+      <form id="cf" class="catform"><h4>${a('Yangi kategoriya', 'Новая категория')}</h4>
+        <div class="row2"><input name="name_uz" placeholder="${a('Nomi (o\'zbekcha)', 'Название (узб.)')}" required><input name="name_ru" placeholder="${a('Nomi (ruscha)', 'Название (рус.)')}" required></div>
+        <div class="icons">${ICON_KEYS.map((k, i) => `<label class="${i ? '' : 'on'}"><input type="radio" name="icon" value="${k}" ${i ? '' : 'checked'} hidden>${ICONS[k]}</label>`).join('')}</div>
+        <button class="btn">${UI.plus}${a('Kategoriya qo\'shish', 'Добавить категорию')}</button></form></div>
     <form class="acard" id="pwf"><h3>${a('Parolni o\'zgartirish', 'Сменить пароль')}</h3>
       <label class="fld"><span>${a('Yangi parol (kamida 10 belgi)', 'Новый пароль (минимум 10 символов)')}</span><input name="pw" type="password" minlength="10" autocomplete="new-password" required></label>
       <button class="btn ghost">${t('save')}</button></form>`;
@@ -490,10 +494,10 @@ async function store(el) {
       <input name="title_uz" value="${esc(b.title_uz)}" placeholder="${a('Sarlavha (uz)', 'Заголовок (уз)')}"><input name="title_ru" value="${esc(b.title_ru || '')}" placeholder="${a('Sarlavha (ru)', 'Заголовок (ру)')}">
       <input name="sub_uz" value="${esc(b.sub_uz || '')}" placeholder="${a('Matn (uz)', 'Текст (уз)')}"><input name="sub_ru" value="${esc(b.sub_ru || '')}" placeholder="${a('Matn (ru)', 'Текст (ру)')}">
       <input name="color" type="color" value="${esc(b.color)}"><input name="link" value="${esc(b.link || '')}" placeholder="${a('Havola, masalan #/c/1', 'Ссылка, напр. #/c/1')}">
-      <label class="sw"><input type="checkbox" name="active" ${b.active ? 'checked' : ''}><i></i></label><button class="btn sm">${t('save')}</button><button type="button" class="ib" data-bdel="${b.id}">${UI.trash}</button></form>`).join('');
+      <div class="bact"><label class="sw" title="${a('Ko\'rsatish', 'Показывать')}"><input type="checkbox" name="active" ${b.active ? 'checked' : ''}><i></i></label><span class="muted small">${a('Ko\'rsatish', 'Показывать')}</span><button class="btn sm">${t('save')}</button><button type="button" class="ib" data-bdel="${b.id}">${UI.trash}</button></div></form>`).join('');
   };
   const drawC = () => {
-    $('#cl').innerHTML = S.cats.map(c => `<div class="crow"><span class="ci">${ICONS[c.icon] || ICONS.box}</span><b>${esc(c.name_uz)}</b><span class="muted">${esc(c.name_ru)}</span><span class="muted small">${S.products.filter(p => p.category_id === c.id).length} ${a('ta', 'шт')}</span><button class="ib" data-cdel="${c.id}">${UI.trash}</button></div>`).join('');
+    $('#cl').innerHTML = S.cats.map(c => `<div class="crow"><span class="ci">${ICONS[c.icon] || ICONS.box}</span><div class="cn"><b>${esc(c.name_uz)}</b><span class="muted small">${esc(c.name_ru)}</span></div><span class="muted small nowrap">${S.products.filter(p => p.category_id === c.id).length} ${a('ta', 'шт')}</span><button class="ib" data-cdel="${c.id}" title="${a('O\'chirish', 'Удалить')}">${UI.trash}</button></div>`).join('');
   };
   drawB(); drawC();
   el.addEventListener('submit', async e => {
@@ -501,7 +505,7 @@ async function store(el) {
     let error;
     if (f.id === 'sf') { ({ error } = await sb.from('settings').update({ ...v, delivery_fee: +v.delivery_fee || 0, free_delivery_from: +v.free_delivery_from || 0, updated_at: new Date().toISOString() }).eq('id', 1)); if (!error) Object.assign(S.settings, v); }
     else if (f.dataset.bid) { ({ error } = await sb.from('banners').update({ ...v, active: !!v.active }).eq('id', f.dataset.bid)); }
-    else if (f.id === 'cf') { const r = await sb.from('categories').insert({ ...v, sort: S.cats.length + 1 }).select().single(); error = r.error; if (!error) { S.cats.push(r.data); f.reset(); drawC(); } }
+    else if (f.id === 'cf') { const r = await sb.from('categories').insert({ ...v, sort: S.cats.length + 1 }).select().single(); error = r.error; if (!error) { S.cats.push(r.data); f.reset(); $$('#cf .icons label').forEach((x, i) => x.classList.toggle('on', !i)); drawC(); } }
     else if (f.id === 'pwf') { ({ error } = await sb.auth.updateUser({ password: v.pw })); if (!error) f.reset(); }
     toast(error ? errText(error) : t('saved'), error ? 'bad' : 'ok');
     if (!error) data.loadCatalog();
@@ -509,6 +513,7 @@ async function store(el) {
   el.addEventListener('click', async e => {
     if (e.target.closest('#addb')) { await sb.from('banners').insert({ title_uz: a('Yangi banner', 'Новый баннер'), color: '#7000ff', sort: 99, active: false }); drawB(); }
     const bd = e.target.closest('[data-bdel]'); if (bd && confirm(a('O\'chirilsinmi?', 'Удалить?'))) { await sb.from('banners').delete().eq('id', bd.dataset.bdel); drawB(); data.loadCatalog(); }
+    const icl = e.target.closest('#cf .icons label'); if (icl) $$('#cf .icons label').forEach(x => x.classList.toggle('on', x === icl));
     const cd = e.target.closest('[data-cdel]');
     if (cd && confirm(a('Kategoriya o\'chirilsinmi? Mahsulotlar o\'chmaydi, faqat kategoriyasiz qoladi.', 'Удалить категорию? Товары останутся без категории.'))) {
       const { error } = await sb.from('categories').delete().eq('id', cd.dataset.cdel); if (error) return toast(errText(error), 'bad');

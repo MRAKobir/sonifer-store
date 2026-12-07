@@ -164,7 +164,7 @@ function card(p) {
       <div class="crate">${p.reviews_count ? `${UI.star}<b>${p.rating}</b><span>(${p.reviews_count})</span>` : `<span>${t('sold', p.sold)}</span>`}</div>
       <div class="stock ${si.cls}">${si.txt}</div>
       ${p.stock <= 0
-        ? `<button class="btn ghost sm full" data-act="alert" data-id="${p.id}">${UI.bell}${S.alerts.has(p.id) ? t('notifyOn') : t('notifyMe')}</button>`
+        ? `<button class="btn ghost sm full" data-act="alert" data-id="${p.id}" title="${t('notifyMe')}">${UI.bell}${S.alerts.has(p.id) ? '✓ ' + t('notifyShortOn') : t('notifyShort')}</button>`
         : inCart ? stepper(p.id, inCart, p.stock, 'sm full')
           : `<button class="btn sm full" data-act="add" data-id="${p.id}">${UI.cart}${t('add')}</button>`}
     </div></article>`;
