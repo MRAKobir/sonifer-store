@@ -67,7 +67,9 @@ async function customerChat(userId: string): Promise<{ chat: number; ru: boolean
 async function userFromAuth(req: Request) {
   const t = (req.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
   if (!t || t.startsWith('sb_')) return null;
-  const { data } = await db.auth.admin.getUser(t).catch(() => ({ data: { user: null } }));
+  // verify the caller's access token (seller or customer) with Supabase Auth
+  const { data, error } = await db.auth.getUser(t);
+  if (error) return null;
   return data?.user ?? null;
 }
 async function isSeller(uid: string) {
@@ -227,7 +229,6 @@ async function handleUpdate(u: Record<string, any>) {
       const r = await db.rpc('bot_set_order_status', { p_order: id, p_status: st, p_chat: chat });
       if (r.error) return tg('answerCallbackQuery', { callback_query_id: q.id, text: /FORBIDDEN/.test(r.error.message) ? 'Ruxsat yo\'q' : /ALREADY/.test(r.error.message) ? 'Buyurtma allaqachon bekor qilingan' : 'Xatolik', show_alert: true });
       await tg('answerCallbackQuery', { callback_query_id: q.id, text: STATUS[st][0] });
-      const old = q.message.text ? q.message.text : '';
       return tg('editMessageReplyMarkup', { chat_id: chat, message_id: q.message.message_id, reply_markup: sellerKb(id, 'done') }).then(() =>
         tg('sendMessage', { chat_id: chat, reply_to_message_id: q.message.message_id, text: `#${id}: ${STATUS[st][0]} (${esc(q.from.first_name || '')})` }));
     }

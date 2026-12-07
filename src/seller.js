@@ -534,7 +534,7 @@ async function store(el) {
   async function drawTg() {
     const box = $('#tgbody'); if (!box) return;
     let info = {};
-    try { info = await data.tgCall('bot_info'); } catch (e) { info = { error: e.message }; }
+    try { info = await data.tgCall('bot_info'); } catch (e) { console.warn('bot_info', e); info = { error: e.message }; }
     const { data: chats } = await sb.from('tg_sellers').select('*').order('created_at');
     const ch = info.channel;
     const chStat = !S.settings.tg_channel ? '' : !ch ? '' : !ch.ok
@@ -542,7 +542,7 @@ async function store(el) {
       : ch.admin ? `<p class="chstat ok">✓ ${a('Bot «' + esc(ch.title) + '» kanalida admin — mahsulotlarni joylash mumkin', 'Бот — админ канала «' + esc(ch.title) + '», можно публиковать')}</p>`
         : `<p class="chstat warn">⚠ ${a('Bot kanalda bor, lekin admin emas — «Xabar joylash» huquqini bering', 'Бот в канале, но не админ — дайте право «Публикация сообщений»')}</p>`;
     box.innerHTML = `
-      ${info.error ? `<p class="chstat bad">${esc(info.error)}</p>` : `<p>Bot: <a href="https://t.me/${esc(info.bot)}" target="_blank" rel="noopener"><b>@${esc(info.bot)}</b></a></p>`}
+      ${info.error ? `<p class="chstat bad">${a('Telegram bilan bog\'lanib bo\'lmadi. Sahifani yangilang yoki birozdan keyin urinib ko\'ring.', 'Не удалось связаться с Telegram. Обновите страницу или попробуйте позже.')}</p>` : `<p>Bot: <a href="https://t.me/${esc(info.bot)}" target="_blank" rel="noopener"><b>@${esc(info.bot)}</b></a></p>`}
       <h4>${a('Buyurtma xabarlari keladigan Telegramlar', 'Telegram для уведомлений о заказах')}</h4>
       <div class="tglist">${(chats || []).length ? chats.map(c => `<div class="tgrow">${UI.tg}<b>${esc(c.name || c.chat_id)}</b><span class="muted small">${dateFmt(c.created_at, false)}</span><button class="ib" data-tgdel="${c.chat_id}" title="${a('Uzish', 'Отключить')}">${UI.trash}</button></div>`).join('')
         : `<p class="muted small">${a('Hali ulanmagan — yangi buyurtmalar Telegramga kelmaydi.', 'Пока не подключено — уведомления не приходят.')}</p>`}</div>
@@ -551,7 +551,7 @@ async function store(el) {
       <h4>${a('Telegram kanal', 'Telegram-канал')}</h4>
       <form id="chf" class="row gap"><input name="tg_channel" placeholder="@Sonifer_Uzb" value="${esc(S.settings.tg_channel || '')}"><button class="btn sm">${a('Saqlash', 'Сохранить')}</button></form>
       ${chStat}
-      <ol class="steps"><li>${a('Kanal → Sozlamalar → Administratorlar → «Admin qo\'shish»', 'Канал → Настройки → Администраторы → «Добавить»')}</li><li>${a('Qidiruvga', 'Найдите')} <b>@${esc(info.bot || 'bot')}</b> ${a('yozing va «Xabar joylash» huquqini bering', 'и дайте право «Публикация сообщений»')}</li><li>${a('Kanal nomini shu yerga kiriting va saqlang', 'Введите адрес канала здесь и сохраните')}</li></ol>`;
+      <ol class="steps"><li>${a('Kanal → Sozlamalar → Administratorlar → «Admin qo\'shish»', 'Канал → Настройки → Администраторы → «Добавить»')}</li><li>${a('Qidiruvga', 'Найдите')} <b>@${esc(info.bot || S.settings.bot_username || 'SoniferStoreBot')}</b> ${a('yozing va «Xabar joylash» huquqini bering', 'и дайте право «Публикация сообщений»')}</li><li>${a('Kanal nomini shu yerga kiriting va saqlang', 'Введите адрес канала здесь и сохраните')}</li></ol>`;
   }
   el.addEventListener('click', async e => {
     if (e.target.closest('#tglink')) {
