@@ -1,4 +1,4 @@
-import { sb, S, t, L, $, $$, esc, money, num, pct, stockInfo, stars, toast, debounce, thumb, photoUrl, UI, ICONS,
+import { qrSvg, sb, S, t, L, $, $$, esc, money, num, pct, stockInfo, stars, toast, debounce, thumb, photoUrl, UI, ICONS,
   lsSet, dateFmt, timeFmt, ago, errText, REGIONS, STATUSES, uploadImage, uid } from './lib.js';
 import * as data from './data.js';
 
@@ -782,6 +782,11 @@ async function openTgLogin() {
     const r = await data.tgLoginStart();
     const a = $('#tgopen'); if (!a) return;
     a.href = r.url; a.hidden = false; $('#tgmsg').textContent = t('tgStep');
+    if (!matchMedia('(pointer: coarse)').matches) { // on a computer: also offer a QR for the phone
+      const q = document.createElement('div'); q.className = 'qrwrap';
+      q.innerHTML = `<div class="qr">${await qrSvg(r.url)}</div><span class="muted small">${S.lang === 'ru' ? 'Или отсканируйте телефоном' : 'Yoki telefon bilan skanerlang'}</span>`;
+      a.after(q);
+    }
     a.addEventListener('click', () => { const w = $('#tgwait'); if (w) w.hidden = false; });
     stop = data.tgLoginPoll(r.code, () => { closeSheet(); toast(t('tgDone'), 'ok'); render(); },
       () => { const el = $('#tgmsg'); if (el) el.textContent = t('tgExpired'); const o = $('#tgopen'); if (o) o.hidden = true; });

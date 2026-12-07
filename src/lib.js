@@ -274,3 +274,10 @@ export const ICONS = {
   headphones: '<svg viewBox="0 0 100 100"><path d="M20 60V48a30 30 0 0 1 60 0v12" stroke="#2b2140" stroke-width="7" fill="none"/><rect x="14" y="56" width="18" height="30" rx="7" fill="#fff"/><rect x="68" y="56" width="18" height="30" rx="7" fill="#fff"/></svg>',
 };
 export const ICON_KEYS = Object.keys(ICONS);
+
+/* QR code (loaded only when needed) */
+export async function qrSvg(text) {
+  const m = await import('qrcode-generator'); const qr = (m.default || m)(0, 'M');
+  qr.addData(text); qr.make();
+  return qr.createSvgTag({ cellSize: 4, margin: 2, scalable: true });
+}

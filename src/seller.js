@@ -1,4 +1,4 @@
-import { sb, S, $, $$, esc, money, num, pct, stockInfo, stars, toast, debounce, thumb, UI, ICONS, ICON_KEYS,
+import { qrSvg, sb, S, $, $$, esc, money, num, pct, stockInfo, stars, toast, debounce, thumb, UI, ICONS, ICON_KEYS,
   dateFmt, timeFmt, ago, errText, REGIONS, STATUSES, uploadImage, uid, L, t } from './lib.js';
 import * as data from './data.js';
 import { freshMain, renderMsgs, openSheet, closeSheet, lightbox, updateBadges } from './main.js';
@@ -546,7 +546,8 @@ async function store(el) {
       <h4>${a('Buyurtma xabarlari keladigan Telegramlar', 'Telegram для уведомлений о заказах')}</h4>
       <div class="tglist">${(chats || []).length ? chats.map(c => `<div class="tgrow">${UI.tg}<b>${esc(c.name || c.chat_id)}</b><span class="muted small">${dateFmt(c.created_at, false)}</span><button class="ib" data-tgdel="${c.chat_id}" title="${a('Uzish', 'Отключить')}">${UI.trash}</button></div>`).join('')
         : `<p class="muted small">${a('Hali ulanmagan — yangi buyurtmalar Telegramga kelmaydi.', 'Пока не подключено — уведомления не приходят.')}</p>`}</div>
-      <div class="row gap wrapr"><button class="btn sm" id="tglink">${UI.tg}${a('Telegramni ulash', 'Подключить Telegram')}</button><a class="btn ghost sm" id="tglinkgo" target="_blank" rel="noopener" hidden>${a('Telegramda ochish', 'Открыть в Telegram')} →</a></div>
+      <div class="row gap wrapr"><button class="btn sm" id="tglink">${UI.tg}${a('Telegramni ulash', 'Подключить Telegram')}</button></div>
+      <div id="tgpair" class="tgpair" hidden></div>
       <p class="muted small">${a('Bosing → Telegram ochiladi → «Start». Shundan keyin yangi buyurtma, mijoz xabari va bekor qilishlar shu Telegramga keladi, buyurtmani u yerdan tasdiqlash mumkin. Bir nechta xodimni ulash mumkin.', 'Нажмите → откроется Telegram → «Старт». После этого новые заказы, сообщения и отмены будут приходить туда, заказ можно подтвердить прямо в Telegram. Можно подключить несколько сотрудников.')}</p>
       <h4>${a('Telegram kanal', 'Telegram-канал')}</h4>
       <form id="chf" class="row gap"><input name="tg_channel" placeholder="@Sonifer_Uzb" value="${esc(S.settings.tg_channel || '')}"><button class="btn sm">${a('Saqlash', 'Сохранить')}</button></form>
@@ -557,15 +558,25 @@ async function store(el) {
     if (e.target.closest('#tglink')) {
       const b = $('#tglink'); b.disabled = true;
       try {
-        const r = await data.tgCall('seller_link'); const go = $('#tglinkgo'); go.href = r.url; go.hidden = false;
-        try { window.open(r.url, '_blank'); } catch {}
-        const n0 = $$('.tgrow', el).length; let tries = 0;
+        const r = await data.tgCall('seller_link');
+        const box = $('#tgpair'); box.hidden = false;
+        box.innerHTML = `<div class="qr">${await qrSvg(r.url)}</div>
+          <div class="tgpair-text">
+            <b>${a('Telefoningizda shu QR kodni skanerlang', 'Отсканируйте QR-код телефоном')}</b>
+            <span class="muted small">${a('Telefon kamerasi yoki Telegram → Sozlamalar → QR skaner. Telegram ochiladi — «Start»ni bosing.', 'Камерой телефона или Telegram → Настройки → QR. Откроется Telegram — нажмите «Старт».')}</span>
+            <div class="row gap wrapr"><a class="btn sm tgbtn" href="${esc(r.url)}" target="_blank" rel="noopener">${UI.tg}${a('Shu kompyuterda ochish', 'Открыть на этом компьютере')}</a>
+              <button type="button" class="btn ghost sm" id="tgcopy">${UI.copy}${a('Havolani nusxalash', 'Копировать ссылку')}</button></div>
+            <p class="chstat warn" id="tgstat">⏳ ${a('Telegramda «Start» bosilishini kutyapmiz… (havola 15 daqiqa amal qiladi)', 'Ждём нажатия «Старт» в Telegram… (ссылка действует 15 минут)')}</p>
+          </div>`;
+        $('#tgcopy').onclick = async () => { try { await navigator.clipboard.writeText(r.url); toast(t('copied'), 'ok'); } catch { prompt('', r.url); } };
+        const n0 = $$('.tgrow', el).length; const t0 = Date.now();
         const iv = setInterval(async () => {
           const { count } = await sb.from('tg_sellers').select('chat_id', { count: 'exact', head: true });
-          if ((count || 0) > n0 || ++tries > 60) { clearInterval(iv); if ((count || 0) > n0) { toast(a('Telegram ulandi ✓', 'Telegram подключён ✓'), 'ok'); drawTg(); } }
+          if ((count || 0) > n0) { clearInterval(iv); toast(a('Telegram ulandi ✓', 'Telegram подключён ✓'), 'ok'); drawTg(); }
+          else if (Date.now() - t0 > 15 * 60e3) { clearInterval(iv); const st = $('#tgstat'); if (st) { st.className = 'chstat bad'; st.textContent = a('Havola eskirdi. «Telegramni ulash»ni qayta bosing.', 'Ссылка устарела. Нажмите «Подключить Telegram» ещё раз.'); } }
         }, 3000);
         ctx.onCleanup(() => clearInterval(iv));
-      } catch (err) { toast(err.message, 'bad'); }
+      } catch (err) { toast(a('Telegram bilan bog\'lanib bo\'lmadi. Qayta urinib ko\'ring.', 'Не удалось связаться с Telegram. Попробуйте ещё раз.'), 'bad'); console.warn(err); }
       b.disabled = false;
     }
     const d = e.target.closest('[data-tgdel]');
