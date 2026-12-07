@@ -1,0 +1,518 @@
+import { sb, S, $, $$, esc, money, num, pct, stockInfo, stars, toast, debounce, thumb, UI, ICONS, ICON_KEYS,
+  dateFmt, timeFmt, ago, errText, REGIONS, STATUSES, uploadImage, uid, L, t } from './lib.js';
+import * as data from './data.js';
+import { freshMain, renderMsgs, openSheet, closeSheet, lightbox, updateBadges } from './main.js';
+
+const a = (uz, ru) => (S.lang === 'ru' ? ru : uz);
+let ctx, newOrders = 0;
+const TABS = () => [
+  ['', UI.chart, a('Bosh panel', 'Обзор')],
+  ['orders', UI.box, a('Buyurtmalar', 'Заказы'), 'aOrd'],
+  ['products', UI.tag, a('Mahsulotlar', 'Товары')],
+  ['chat', UI.chat, a('Xabarlar', 'Сообщения'), 'aChat'],
+  ['reviews', UI.star, a('Sharhlar', 'Отзывы')],
+  ['promos', UI.tag, a('Promokodlar', 'Промокоды')],
+  ['store', UI.settings, a('Do\'kon', 'Магазин')],
+];
+
+export function badges() {
+  const set = (id, n) => { const e = document.getElementById(id); if (e) { e.textContent = n || ''; e.hidden = !n; } };
+  set('aChat', S.unreadChat); set('aOrd', newOrders);
+}
+async function countNew() {
+  const { count } = await sb.from('orders').select('id', { count: 'exact', head: true }).eq('status', 'new');
+  newOrders = count || 0; badges();
+}
+
+export async function render(route, c) {
+  ctx = c;
+  const sub = route.args[0] || '';
+  const m = freshMain();
+  m.innerHTML = `<div class="adm">
+    <aside class="aside"><div class="ahd"><span class="lgm">S</span><b>${a('Sotuvchi paneli', 'Панель продавца')}</b></div>
+      <nav>${TABS().map(([k, ic, lbl, bid]) => `<a href="#/admin${k ? '/' + k : ''}" class="${sub === k || (k === 'products' && sub === 'product') || (k === 'orders' && sub === 'order') ? 'on' : ''}">${ic}<span>${lbl}</span>${bid ? `<i class="bdg" id="${bid}" hidden></i>` : ''}</a>`).join('')}
+      <a href="#/" class="tostore">${UI.store}<span>${a('Do\'konni ko\'rish', 'Открыть магазин')}</span></a></nav></aside>
+    <section class="acontent" id="ac"></section></div>`;
+  const ac = $('#ac');
+  const pages = { '': dash, orders, order, products, product, chat, reviews, promos, store };
+  await (pages[sub] || dash)(ac, route.args.slice(1), route.q);
+  countNew();
+  ctx.onCleanup(data.onChange(k => { if (k === 'order') countNew(); }));
+}
+
+/* ======================= dashboard ======================= */
+async function dash(el) {
+  el.innerHTML = `<h1 class="ph">${a('Bosh panel', 'Обзор')}</h1><div class="skel" style="height:300px"></div>`;
+  const since = new Date(Date.now() - 30 * 864e5).toISOString();
+  const { data: os } = await sb.from('orders').select('id,status,total,region,created_at,order_items(product_id,title,qty,price)').gte('created_at', since).order('created_at');
+  const list = (os || []).filter(o => o.status !== 'cancelled');
+  const today = new Date().toDateString();
+  const rev = list.reduce((s, o) => s + o.total, 0);
+  const todayRev = list.filter(o => new Date(o.created_at).toDateString() === today).reduce((s, o) => s + o.total, 0);
+  const todayN = list.filter(o => new Date(o.created_at).toDateString() === today).length;
+  const pending = (os || []).filter(o => o.status === 'new').length;
+  const low = S.products.filter(p => p.is_active && p.stock <= 3).sort((x, y) => x.stock - y.stock);
+  // revenue per day
+  const days = [...Array(30)].map((_, i) => { const d = new Date(Date.now() - (29 - i) * 864e5); return { k: d.toDateString(), d, v: 0, n: 0 }; });
+  list.forEach(o => { const x = days.find(d => d.k === new Date(o.created_at).toDateString()); if (x) { x.v += o.total; x.n++; } });
+  const max = Math.max(1, ...days.map(d => d.v));
+  // top products
+  const tp = {}; list.forEach(o => o.order_items.forEach(i => { tp[i.product_id] = tp[i.product_id] || { title: i.title, qty: 0, sum: 0, id: i.product_id }; tp[i.product_id].qty += i.qty; tp[i.product_id].sum += i.qty * i.price; }));
+  const top = Object.values(tp).sort((x, y) => y.sum - x.sum).slice(0, 5);
+  const reg = {}; list.forEach(o => { const r = o.region || a('Olib ketish', 'Самовывоз'); reg[r] = (reg[r] || 0) + 1; });
+  const regs = Object.entries(reg).sort((x, y) => y[1] - x[1]).slice(0, 6); const rmax = Math.max(1, ...regs.map(r => r[1]));
+  const stockValue = S.products.reduce((s, p) => s + p.price * p.stock, 0);
+  el.innerHTML = `<h1 class="ph">${a('Bosh panel', 'Обзор')}</h1>
+    <div class="kpis">
+      <div class="kpi"><span>${a('Bugungi tushum', 'Выручка сегодня')}</span><b>${money(todayRev)}</b><em>${todayN} ${a('ta buyurtma', 'заказов')}</em></div>
+      <div class="kpi"><span>${a('30 kunlik tushum', 'Выручка за 30 дней')}</span><b>${money(rev)}</b><em>${list.length} ${a('ta buyurtma', 'заказов')}</em></div>
+      <div class="kpi"><span>${a('O\'rtacha chek', 'Средний чек')}</span><b>${money(list.length ? rev / list.length : 0)}</b></div>
+      <a class="kpi ${pending ? 'warn' : ''}" href="#/admin/orders?st=new"><span>${a('Kutilayotgan buyurtmalar', 'Ожидают подтверждения')}</span><b>${pending}</b><em>${a('Ko\'rish', 'Открыть')} →</em></a>
+      <div class="kpi"><span>${a('Ombordagi tovar qiymati', 'Стоимость склада')}</span><b>${money(stockValue)}</b><em>${S.products.reduce((s, p) => s + p.stock, 0)} ${a('dona', 'шт')}</em></div>
+    </div>
+    <div class="acard"><h3>${a('Kunlik tushum (30 kun)', 'Выручка по дням (30 дней)')}</h3>
+      <div class="bars">${days.map(d => `<div class="bar" title="${dateFmt(d.d, false)} — ${money(d.v)} (${d.n})"><i style="height:${d.v / max * 100}%"></i></div>`).join('')}</div>
+      <div class="baxis"><span>${dateFmt(days[0].d, false)}</span><span>${dateFmt(days[29].d, false)}</span></div></div>
+    <div class="a2">
+      <div class="acard"><h3>${a('Eng ko\'p sotilganlar', 'Топ товаров')}</h3>${top.length ? top.map((x, i) => `<div class="trow"><b>${i + 1}</b><span>${esc(x.title)}</span><em>${x.qty} ${a('ta', 'шт')}</em><strong>${money(x.sum)}</strong></div>`).join('') : `<p class="muted">${a('Hali sotuv yo\'q', 'Продаж пока нет')}</p>`}</div>
+      <div class="acard"><h3>${a('Hududlar bo\'yicha', 'По регионам')}</h3>${regs.length ? regs.map(([r, n]) => `<div class="hbar"><span>${esc(r)}</span><i><u style="width:${n / rmax * 100}%"></u></i><b>${n}</b></div>`).join('') : `<p class="muted">—</p>`}</div>
+    </div>
+    <div class="acard"><h3>${a('Kam qolgan mahsulotlar', 'Заканчиваются')} <span class="muted">(≤ 3)</span></h3>
+      ${low.length ? low.map(p => `<div class="lowrow">${thumb(p)}<a href="#/admin/product/${p.id}">${esc(p.title_uz)}</a><span class="stock ${stockInfo(p.stock).cls}">${p.stock} ${a('ta', 'шт')}</span>
+        <div class="qadd"><input type="number" min="1" value="5" aria-label="qty"><button class="btn sm" data-restock="${p.id}">+ ${a('Qo\'shish', 'Добавить')}</button></div></div>`).join('') : `<p class="muted">${a('Hammasi yetarli', 'Всего достаточно')} ✓</p>`}</div>`;
+  el.addEventListener('click', async e => {
+    const b = e.target.closest('[data-restock]'); if (!b) return;
+    const n = +b.previousElementSibling.value || 0; const p = data.prod(b.dataset.restock); if (!p || n <= 0) return;
+    const { error } = await sb.from('products').update({ stock: p.stock + n }).eq('id', p.id);
+    if (error) return toast(errText(error), 'bad');
+    p.stock += n; toast(a('Zaxira yangilandi', 'Остаток обновлён'), 'ok'); dash(el);
+  });
+}
+
+/* ======================= orders ======================= */
+async function orders(el, args, q) {
+  let st = q.get('st') || 'all', text = '';
+  el.innerHTML = `<div class="ahead"><h1 class="ph">${a('Buyurtmalar', 'Заказы')}</h1></div>
+    <div class="toolbar"><div class="chips">${['all', 'new', 'confirmed', 'packed', 'shipped', 'delivered', 'cancelled'].map(s => `<button class="chip ${st === s ? 'on' : ''}" data-st="${s}">${s === 'all' ? t('all') : t('st_' + s)}<i id="c_${s}"></i></button>`).join('')}</div>
+      <input class="srch" placeholder="${a('№, ism yoki telefon', '№, имя или телефон')}" id="osq"></div>
+    <div id="olist"><div class="skel" style="height:200px"></div></div>`;
+  let all = [];
+  const load = async () => {
+    const { data: os } = await sb.from('orders').select('*, order_items(qty)').order('created_at', { ascending: false }).limit(500);
+    all = os || []; draw();
+  };
+  const draw = () => {
+    ['all', 'new', 'confirmed', 'packed', 'shipped', 'delivered', 'cancelled'].forEach(s => { const c = $('#c_' + s); if (c) c.textContent = (s === 'all' ? all.length : all.filter(o => o.status === s).length) || ''; });
+    let list = st === 'all' ? all : all.filter(o => o.status === st);
+    if (text) { const x = text.toLowerCase(); list = list.filter(o => String(o.id).includes(x) || o.name.toLowerCase().includes(x) || o.phone.replace(/\D/g, '').includes(x.replace(/\D/g, '') || '§')); }
+    $('#olist').innerHTML = list.length ? `<div class="otable">${list.map(o => `<a class="orow ${o.status === 'new' ? 'isnew' : ''}" href="#/admin/order/${o.id}">
+      <b>#${o.id}</b><span class="oname">${esc(o.name)}<em>${esc(o.phone)}</em></span><span class="muted small">${esc(o.region || t(o.delivery))}</span>
+      <span class="muted small">${ago(o.created_at)}</span><span>${o.order_items.reduce((s, i) => s + i.qty, 0)} ${a('ta', 'шт')}</span><strong>${money(o.total)}</strong>
+      <span class="st st-${o.status}">${t('st_' + o.status)}</span></a>`).join('')}</div>` : `<p class="muted pad">${a('Buyurtma yo\'q', 'Заказов нет')}</p>`;
+  };
+  el.addEventListener('click', e => { const b = e.target.closest('[data-st]'); if (b) { st = b.dataset.st; $$('[data-st]', el).forEach(x => x.classList.toggle('on', x === b)); draw(); } });
+  $('#osq').addEventListener('input', debounce(e => { text = e.target.value.trim(); draw(); }, 200));
+  await load();
+  ctx.onCleanup(data.onChange(k => { if (k === 'order') load(); }));
+}
+
+async function order(el, args) {
+  const id = +args[0];
+  const { data: o } = await sb.from('orders').select('*, order_items(*), order_events(*)').eq('id', id).maybeSingle();
+  if (!o) { el.innerHTML = `<p class="pad">${a('Topilmadi', 'Не найдено')}</p>`; return; }
+  const { count: prev } = await sb.from('orders').select('id', { count: 'exact', head: true }).eq('customer_id', o.customer_id);
+  const ev = [...o.order_events].sort((x, y) => new Date(x.created_at) - new Date(y.created_at));
+  const i = STATUSES.indexOf(o.status); const next = o.status !== 'cancelled' && i < STATUSES.length - 1 ? STATUSES[i + 1] : null;
+  const nextLbl = { confirmed: a('Tasdiqlash', 'Подтвердить'), packed: a('Qadoqlandi', 'Упакован'), shipped: a('Jo\'natildi', 'Отправлен'), delivered: a('Yetkazildi', 'Доставлен') };
+  const tel = o.phone.replace(/[^\d+]/g, '');
+  el.innerHTML = `<a href="#/admin/orders" class="backl">${UI.back}${a('Buyurtmalar', 'Заказы')}</a>
+    <div class="ahead"><h1 class="ph">${t('order')} #${o.id} <span class="st st-${o.status}">${t('st_' + o.status)}</span></h1>
+      <button class="btn ghost sm" onclick="window.print()">${UI.print}${a('Chop etish', 'Печать')}</button></div>
+    <p class="muted">${dateFmt(o.created_at)}</p>
+    <div class="a2 wide">
+      <div>
+        <div class="acard"><h3>${a('Mahsulotlar', 'Товары')}</h3>
+          ${o.order_items.map(it => { const p = data.prod(it.product_id); return `<div class="lowrow">${thumb(it.photo || { icon: it.icon })}<a href="#/admin/product/${it.product_id}">${esc(it.title)}</a><span>${money(it.price)} × ${it.qty}</span><b>${money(it.price * it.qty)}</b>${p ? `<em class="muted small">${a('qoldiq', 'остаток')}: ${p.stock}</em>` : ''}</div>`; }).join('')}
+          <div class="srows"><div><span>${t('subtotal')}</span><b>${money(o.subtotal)}</b></div>
+            ${o.discount ? `<div class="g"><span>${t('promo')} ${esc(o.promo_code)}</span><b>−${money(o.discount)}</b></div>` : ''}
+            <div><span>${t('deliveryFee')}</span><b>${o.delivery_fee ? money(o.delivery_fee) : t('free')}</b></div>
+            <div class="tot"><span>${t('total')}</span><b>${money(o.total)}</b></div></div></div>
+        <div class="acard"><h3>${a('Tarix', 'История')}</h3><ol class="track compact">${ev.map(e => `<li class="done"><i>${UI.check}</i><div><b>${t('st_' + e.status)}</b><span>${dateFmt(e.created_at)}</span>${e.note ? `<em>${esc(e.note)}</em>` : ''}</div></li>`).join('')}</ol></div>
+      </div>
+      <div>
+        <div class="acard noprint"><h3>${a('Holatni o\'zgartirish', 'Изменить статус')}</h3>
+          <textarea id="snote" rows="2" placeholder="${a('Mijozga izoh (ixtiyoriy): masalan, kuryer 14:00 da keladi', 'Комментарий клиенту (необязательно): например, курьер будет в 14:00')}"></textarea>
+          <div class="row gap wrapr">
+            ${next ? `<button class="btn" data-set="${next}">${UI.check}${nextLbl[next]}</button>` : ''}
+            ${o.status !== 'cancelled' && o.status !== 'delivered' ? `<button class="btn ghost danger" data-set="cancelled">${a('Bekor qilish', 'Отменить')}</button>` : ''}
+          </div>
+          ${o.status !== 'cancelled' ? `<details class="small"><summary>${a('Boshqa holat', 'Другой статус')}</summary><div class="chips">${STATUSES.filter(s => s !== o.status).map(s => `<button class="chip" data-set="${s}">${t('st_' + s)}</button>`).join('')}</div></details>` : ''}
+          <p class="muted small">${a('Bekor qilinsa, mahsulotlar omborga qaytadi. Mijozga bildirishnoma boradi.', 'При отмене товары возвращаются на склад. Клиент получит уведомление.')}</p></div>
+        <div class="acard"><h3>${a('Mijoz', 'Клиент')}</h3>
+          <div class="kv"><span>${t('name')}</span><b>${esc(o.name)}</b></div>
+          <div class="kv"><span>${t('phone')}</span><b><a href="tel:${esc(tel)}">${esc(o.phone)}</a></b></div>
+          <div class="kv"><span>${t('deliveryMethod')}</span><b>${t(o.delivery)}</b></div>
+          ${o.address || o.region ? `<div class="kv"><span>${t('address')}</span><b>${esc([o.region, o.address].filter(Boolean).join(', '))}</b></div>` : ''}
+          <div class="kv"><span>${t('payment')}</span><b>${t(o.payment)}</b></div>
+          ${o.note ? `<div class="kv"><span>${a('Izoh', 'Комментарий')}</span><b>${esc(o.note)}</b></div>` : ''}
+          <div class="kv"><span>${a('Buyurtmalari', 'Заказов')}</span><b>${prev || 1}</b></div>
+          <div class="row gap noprint"><a class="btn ghost sm" href="tel:${esc(tel)}">${UI.phone}${a('Qo\'ng\'iroq', 'Позвонить')}</a>
+            <a class="btn ghost sm" href="#/admin/chat/${o.customer_id}?order=${o.id}">${UI.chat}${a('Yozish', 'Написать')}</a></div></div>
+      </div></div>`;
+  el.addEventListener('click', async e => {
+    const b = e.target.closest('[data-set]'); if (!b) return;
+    const s = b.dataset.set;
+    if (s === 'cancelled' && !confirm(a('Buyurtma bekor qilinsinmi? Mahsulotlar omborga qaytadi.', 'Отменить заказ? Товары вернутся на склад.'))) return;
+    b.disabled = true;
+    const { error } = await sb.rpc('set_order_status', { p_order: o.id, p_status: s, p_note: $('#snote').value || null });
+    if (error) { b.disabled = false; return toast(errText(error), 'bad'); }
+    toast(t('saved'), 'ok'); await data.loadCatalog(); order(el, args);
+  });
+}
+
+/* ======================= products ======================= */
+async function products(el, args, q) {
+  let f = { text: '', cat: '', st: q.get('st') || '' };
+  el.innerHTML = `<div class="ahead"><h1 class="ph">${a('Mahsulotlar', 'Товары')} <span class="muted" id="pc"></span></h1>
+    <div class="row gap wrapr"><button class="btn ghost sm" data-x="export">${UI.download}Excel</button>
+      <label class="btn ghost sm">${UI.upload}${a('Excel yuklash', 'Загрузить Excel')}<input type="file" accept=".xlsx,.xls,.csv" hidden id="ximp"></label>
+      <a class="btn sm" href="#/admin/product/new">${UI.plus}${a('Yangi mahsulot', 'Новый товар')}</a></div></div>
+    <div class="toolbar"><input class="srch" placeholder="${t('search')}" id="psq">
+      <select id="pcat"><option value="">${t('cats')}: ${t('all')}</option>${S.cats.map(c => `<option value="${c.id}">${esc(c.name_uz)}</option>`).join('')}</select>
+      <select id="pst"><option value="">${a('Barchasi', 'Все')}</option><option value="low" ${f.st === 'low' ? 'selected' : ''}>${a('Kam qolgan (≤3)', 'Мало (≤3)')}</option><option value="out">${a('Tugagan', 'Нет в наличии')}</option><option value="off">${a('Yashirilgan', 'Скрытые')}</option></select></div>
+    <p class="muted small">${a('Zaxirani shu yerda tez o\'zgartiring: − / + yoki sonni yozing — avtomatik saqlanadi va mijozlar darhol ko\'radi.', 'Меняйте остаток прямо здесь: − / + или введите число — сохраняется сразу, клиенты видят мгновенно.')}</p>
+    <div id="plist"></div>`;
+  const draw = () => {
+    let list = [...S.products];
+    if (f.text) { const x = f.text.toLowerCase(); list = list.filter(p => (p.title_uz + ' ' + (p.title_ru || '') + ' ' + (p.brand || '') + ' ' + p.id).toLowerCase().includes(x)); }
+    if (f.cat) list = list.filter(p => p.category_id == f.cat);
+    if (f.st === 'low') list = list.filter(p => p.stock > 0 && p.stock <= 3);
+    if (f.st === 'out') list = list.filter(p => p.stock <= 0);
+    if (f.st === 'off') list = list.filter(p => !p.is_active);
+    $('#pc').textContent = list.length;
+    $('#plist').innerHTML = `<div class="ptable">${list.map(p => `<div class="prow ${p.is_active ? '' : 'off'}" data-id="${p.id}">
+      <a href="#/admin/product/${p.id}" class="pimg">${thumb(p)}</a>
+      <div class="pmeta"><a href="#/admin/product/${p.id}">${esc(p.title_uz)}</a><span class="muted small">#${p.id} · ${esc((S.cats.find(c => c.id === p.category_id) || {}).name_uz || '—')} · ${t('sold', p.sold)}${p.reviews_count ? ` · ★ ${p.rating}` : ''}</span></div>
+      <div class="pprice2"><b>${money(p.price)}</b>${pct(p) ? `<s>${money(p.old_price)}</s>` : ''}</div>
+      <div class="sedit"><button data-d="-1">−</button><input type="number" min="0" value="${p.stock}" data-stock="${p.id}" aria-label="stock"><button data-d="1">+</button></div>
+      <span class="stock ${stockInfo(p.stock).cls}">${stockInfo(p.stock).txt}</span>
+      <label class="sw" title="${a('Saytda ko\'rinadi', 'Видно на сайте')}"><input type="checkbox" data-active="${p.id}" ${p.is_active ? 'checked' : ''}><i></i></label>
+      <div class="pact"><a class="ib" href="#/admin/product/${p.id}" title="${a('Tahrirlash', 'Изменить')}">${UI.edit}</a><button class="ib" data-dup="${p.id}" title="${a('Nusxa', 'Копия')}">${UI.copy}</button><a class="ib" href="#/p/${p.id}" title="${a('Saytda', 'На сайте')}">${UI.eye}</a></div>
+    </div>`).join('')}</div>`;
+  };
+  draw();
+  $('#psq').addEventListener('input', debounce(e => { f.text = e.target.value.trim(); draw(); }, 150));
+  $('#pcat').onchange = e => { f.cat = e.target.value; draw(); };
+  $('#pst').onchange = e => { f.st = e.target.value; draw(); };
+  const saveStock = debounce(async (id, v) => {
+    const { error } = await sb.from('products').update({ stock: v }).eq('id', id);
+    if (error) return toast(errText(error), 'bad');
+    const p = data.prod(id); if (p) p.stock = v; toast(a('Zaxira saqlandi', 'Остаток сохранён') + `: ${v}`, 'ok');
+    const row = $(`.prow[data-id="${id}"] .stock`, el); if (row) { const si = stockInfo(v); row.className = 'stock ' + si.cls; row.textContent = si.txt; }
+  }, 500);
+  el.addEventListener('click', async e => {
+    const d = e.target.closest('[data-d]');
+    if (d) { const inp = $('input', d.parentElement); inp.value = Math.max(0, (+inp.value || 0) + +d.dataset.d); saveStock(+inp.dataset.stock, +inp.value); }
+    const dup = e.target.closest('[data-dup]');
+    if (dup) {
+      const p = data.prod(dup.dataset.dup); const { id, created_at, updated_at, sold, rating, reviews_count, ...rest } = p;
+      const { data: np, error } = await sb.from('products').insert({ ...rest, title_uz: p.title_uz + ' (nusxa)', stock: 0, is_active: false }).select().single();
+      if (error) return toast(errText(error), 'bad');
+      S.products.unshift(np); ctx.go('#/admin/product/' + np.id);
+    }
+    const x = e.target.closest('[data-x=export]'); if (x) exportXlsx();
+  });
+  el.addEventListener('input', e => { const s = e.target.closest('[data-stock]'); if (s && s.value !== '') saveStock(+s.dataset.stock, Math.max(0, +s.value)); });
+  el.addEventListener('change', async e => {
+    const s = e.target.closest('[data-active]');
+    if (s) { const { error } = await sb.from('products').update({ is_active: s.checked }).eq('id', s.dataset.active); if (error) return toast(errText(error), 'bad'); data.prod(s.dataset.active).is_active = s.checked; draw(); toast(t('saved'), 'ok'); }
+    if (e.target.id === 'ximp') { const file = e.target.files[0]; if (file) await importXlsx(file); e.target.value = ''; draw(); }
+  });
+  ctx.onCleanup(data.onChange(k => { if (k === 'products' && !el.contains(document.activeElement)) draw(); }));
+}
+
+const XCOLS = ['id', 'title_uz', 'title_ru', 'category', 'brand', 'price', 'old_price', 'stock', 'active'];
+async function exportXlsx() {
+  const X = await import('xlsx');
+  const rows = S.products.map(p => ({ id: p.id, title_uz: p.title_uz, title_ru: p.title_ru || '', category: (S.cats.find(c => c.id === p.category_id) || {}).name_uz || '', brand: p.brand || '', price: p.price, old_price: p.old_price || '', stock: p.stock, active: p.is_active ? 1 : 0, sold: p.sold }));
+  const ws = X.utils.json_to_sheet(rows, { header: [...XCOLS, 'sold'] }); ws['!cols'] = [6, 40, 40, 20, 14, 12, 12, 8, 7, 8].map(w => ({ wch: w }));
+  const wb = X.utils.book_new(); X.utils.book_append_sheet(wb, ws, 'Mahsulotlar');
+  X.writeFile(wb, `mahsulotlar-${new Date().toISOString().slice(0, 10)}.xlsx`);
+}
+async function importXlsx(file) {
+  const X = await import('xlsx');
+  const wb = X.read(await file.arrayBuffer());
+  const rows = X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { defval: '' });
+  const ups = [], ins = [], errs = [];
+  rows.forEach((r, i) => {
+    const title = String(r.title_uz || '').trim(); const price = Math.round(+String(r.price).replace(/\s/g, ''));
+    if (!title || !(price >= 0)) { errs.push(i + 2); return; }
+    const cat = S.cats.find(c => c.name_uz.toLowerCase() === String(r.category || '').trim().toLowerCase() || c.name_ru.toLowerCase() === String(r.category || '').trim().toLowerCase());
+    const row = { title_uz: title, title_ru: String(r.title_ru || '').trim() || null, brand: String(r.brand || '').trim() || null, price,
+      old_price: r.old_price === '' ? null : Math.round(+String(r.old_price).replace(/\s/g, '')) || null,
+      stock: Math.max(0, Math.round(+r.stock || 0)), is_active: !(String(r.active) === '0'), category_id: cat ? cat.id : null };
+    if (r.id && data.prod(r.id)) ups.push({ id: +r.id, ...row }); else ins.push(row);
+  });
+  if (!confirm(a(`Yangilanadi: ${ups.length}, yangi qo'shiladi: ${ins.length}${errs.length ? `, xato qatorlar: ${errs.join(', ')}` : ''}. Davom etilsinmi?`,
+    `Обновится: ${ups.length}, добавится: ${ins.length}${errs.length ? `, ошибки в строках: ${errs.join(', ')}` : ''}. Продолжить?`))) return;
+  for (const u of ups) { const { id, ...rest } = u; const { error } = await sb.from('products').update(rest).eq('id', id); if (error) { toast(errText(error), 'bad'); return; } }
+  if (ins.length) { const { error } = await sb.from('products').insert(ins); if (error) { toast(errText(error), 'bad'); return; } }
+  await data.loadCatalog(); toast(a('Excel yuklandi', 'Excel загружен') + ` ✓ (${ups.length + ins.length})`, 'ok');
+}
+
+async function product(el, args) {
+  const isNew = args[0] === 'new';
+  const p = isNew ? { title_uz: '', title_ru: '', desc_uz: '', desc_ru: '', brand: '', price: '', old_price: '', stock: 1, specs: [], photos: [], icon: 'box', is_active: true, category_id: S.cats[0] && S.cats[0].id } : { ...data.prod(args[0]) };
+  if (!isNew && !p.id) { el.innerHTML = `<p class="pad">${a('Topilmadi', 'Не найдено')}</p>`; return; }
+  let photos = [...(p.photos || [])], specs = (p.specs || []).map(s => ({ ...s })), video = p.video_url || null;
+  const sale = p.sale_ends ? new Date(new Date(p.sale_ends) - new Date().getTimezoneOffset() * 6e4).toISOString().slice(0, 16) : '';
+  el.innerHTML = `<a href="#/admin/products" class="backl">${UI.back}${a('Mahsulotlar', 'Товары')}</a>
+    <div class="ahead"><h1 class="ph">${isNew ? a('Yangi mahsulot', 'Новый товар') : esc(p.title_uz)}</h1>${!isNew ? `<a class="btn ghost sm" href="#/p/${p.id}">${UI.eye}${a('Saytda ko\'rish', 'На сайте')}</a>` : ''}</div>
+    <form id="pf" class="a2 wide" novalidate>
+      <div>
+        <div class="acard"><h3>${a('Rasmlar', 'Фото')} <span class="muted small">${a('birinchisi asosiy · 10 tagacha', 'первое — главное · до 10')}</span></h3>
+          <div class="phgrid" id="phg"></div>
+          <label class="drop" id="drop">${UI.upload}<span>${a('Rasm tanlang yoki shu yerga tashlang', 'Выберите фото или перетащите сюда')}</span><input type="file" accept="image/*" multiple hidden id="phf"></label>
+          <div class="vid"><b>${a('Video (ixtiyoriy, 5 MB gacha mp4)', 'Видео (необязательно, mp4 до 5 МБ)')}</b><div id="vbox"></div>
+            <label class="btn ghost sm">${UI.upload}${a('Video yuklash', 'Загрузить видео')}<input type="file" accept="video/mp4" hidden id="vf"></label></div>
+          <details class="small"><summary>${a('Rasm bo\'lmasa — belgi', 'Иконка, если нет фото')}</summary><div class="icons">${ICON_KEYS.map(k => `<label class="${p.icon === k ? 'on' : ''}"><input type="radio" name="icon" value="${k}" ${p.icon === k ? 'checked' : ''} hidden>${ICONS[k]}</label>`).join('')}</div></details>
+        </div>
+        <div class="acard"><h3>${a('Xususiyatlar', 'Характеристики')}</h3><div id="specs"></div>
+          <button type="button" class="btn ghost sm" id="addspec">${UI.plus}${a('Qator qo\'shish', 'Добавить строку')}</button></div>
+      </div>
+      <div>
+        <div class="acard"><h3>${a('Asosiy', 'Основное')}</h3>
+          <label class="fld"><span>${a('Nomi (o\'zbekcha)', 'Название (узб.)')} *</span><input name="title_uz" required value="${esc(p.title_uz)}"></label>
+          <label class="fld"><span>${a('Nomi (ruscha)', 'Название (рус.)')}</span><input name="title_ru" value="${esc(p.title_ru || '')}"></label>
+          <div class="row2"><label class="fld"><span>${t('cats')}</span><select name="category_id">${S.cats.map(c => `<option value="${c.id}" ${p.category_id === c.id ? 'selected' : ''}>${esc(c.name_uz)}</option>`).join('')}</select></label>
+            <label class="fld"><span>${t('brand')}</span><input name="brand" value="${esc(p.brand || '')}" list="brands"><datalist id="brands">${[...new Set(S.products.map(x => x.brand).filter(Boolean))].map(b => `<option value="${esc(b)}">`).join('')}</datalist></label></div>
+          <label class="fld"><span>${a('Tavsif (o\'zbekcha)', 'Описание (узб.)')}</span><textarea name="desc_uz" rows="4">${esc(p.desc_uz || '')}</textarea></label>
+          <label class="fld"><span>${a('Tavsif (ruscha)', 'Описание (рус.)')}</span><textarea name="desc_ru" rows="3">${esc(p.desc_ru || '')}</textarea></label></div>
+        <div class="acard"><h3>${a('Narx va zaxira', 'Цена и остаток')}</h3>
+          <div class="row2"><label class="fld"><span>${a('Narx, so\'m', 'Цена, сум')} *</span><input name="price" type="number" inputmode="numeric" min="0" required value="${esc(p.price)}"></label>
+            <label class="fld"><span>${a('Eski narx (chegirma uchun)', 'Старая цена (для скидки)')}</span><input name="old_price" type="number" inputmode="numeric" min="0" value="${esc(p.old_price || '')}"></label></div>
+          <p class="muted small" id="dpct"></p>
+          <div class="row2"><label class="fld"><span>${a('Omborda, dona', 'На складе, шт')}</span><input name="stock" type="number" inputmode="numeric" min="0" value="${esc(p.stock)}"></label>
+            <label class="fld"><span>${a('Aksiya tugashi (taymer)', 'Конец акции (таймер)')}</span><input name="sale_ends" type="datetime-local" value="${sale}"></label></div>
+          <label class="chk"><input type="checkbox" name="is_active" ${p.is_active ? 'checked' : ''}><span>${a('Saytda ko\'rsatish', 'Показывать на сайте')}</span></label></div>
+        <div class="row gap stick"><button class="btn lg" type="submit">${t('save')}</button>${!isNew ? `<button type="button" class="btn ghost danger" id="pdel">${UI.trash}${a('O\'chirish', 'Удалить')}</button>` : ''}</div>
+      </div>
+    </form>`;
+  const form = $('#pf');
+  const drawPh = () => {
+    $('#phg').innerHTML = photos.map((u, i) => `<div class="phi"><img src="${esc(u)}" alt="" data-z="${i}">${i ? `<button type="button" class="phm" data-first="${i}" title="${a('Asosiy qilish', 'Сделать главным')}">★</button>` : '<span class="phmain">★</span>'}<button type="button" class="phx" data-rmph="${i}">${UI.close}</button></div>`).join('');
+  };
+  const drawV = () => { $('#vbox').innerHTML = video ? `<div class="vprev"><video src="${esc(video)}" controls playsinline></video><button type="button" class="btn ghost sm" id="vrm">${UI.trash}</button></div>` : ''; };
+  const drawSpecs = () => {
+    $('#specs').innerHTML = specs.map((s, i) => `<div class="specrow"><input placeholder="${a('Nomi (uz)', 'Название (уз)')}" data-sp="${i}" data-k="k" value="${esc(s.k || '')}"><input placeholder="${a('Nomi (ru)', 'Название (ру)')}" data-sp="${i}" data-k="kr" value="${esc(s.kr || '')}"><input placeholder="${a('Qiymati', 'Значение')}" data-sp="${i}" data-k="v" value="${esc(s.v || '')}"><button type="button" class="ib" data-rmsp="${i}">${UI.trash}</button></div>`).join('') || `<p class="muted small">${a('Masalan: Quvvat — 1350 W', 'Например: Мощность — 1350 W')}</p>`;
+  };
+  const dp = () => { const pr = +form.price.value, op = +form.old_price.value; $('#dpct').textContent = op > pr && pr ? a(`Chegirma: −${Math.round((1 - pr / op) * 100)}%`, `Скидка: −${Math.round((1 - pr / op) * 100)}%`) : ''; };
+  drawPh(); drawV(); drawSpecs(); dp();
+  form.addEventListener('input', e => { const s = e.target.closest('[data-sp]'); if (s) specs[+s.dataset.sp][s.dataset.k] = s.value; if (e.target.name === 'price' || e.target.name === 'old_price') dp(); });
+  const addFiles = async files => {
+    const fl = [...files].filter(f => f.type.startsWith('image/')).slice(0, 10 - photos.length);
+    if (!fl.length) return;
+    $('#drop').classList.add('loading');
+    for (const f of fl) {
+      try { photos.push(await uploadImage('products', `p/${uid()}.jpg`, f, 1400)); drawPh(); }
+      catch (err) { toast(errText(err), 'bad'); }
+    }
+    $('#drop').classList.remove('loading');
+  };
+  $('#phf').onchange = e => addFiles(e.target.files);
+  const drop = $('#drop');
+  drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('over'); });
+  drop.addEventListener('dragleave', () => drop.classList.remove('over'));
+  drop.addEventListener('drop', e => { e.preventDefault(); drop.classList.remove('over'); addFiles(e.dataTransfer.files); });
+  $('#vf').onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    if (f.size > 5 * 1024 * 1024) return toast(a('Video 5 MB dan katta', 'Видео больше 5 МБ'), 'bad');
+    toast(a('Yuklanmoqda…', 'Загрузка…'));
+    const path = `v/${uid()}.mp4`;
+    const { error } = await sb.storage.from('products').upload(path, f, { contentType: 'video/mp4' });
+    if (error) return toast(errText(error), 'bad');
+    video = sb.storage.from('products').getPublicUrl(path).data.publicUrl; drawV();
+  };
+  el.addEventListener('click', async e => {
+    const rm = e.target.closest('[data-rmph]'); if (rm) { photos.splice(+rm.dataset.rmph, 1); drawPh(); }
+    const fi = e.target.closest('[data-first]'); if (fi) { const [x] = photos.splice(+fi.dataset.first, 1); photos.unshift(x); drawPh(); }
+    const z = e.target.closest('[data-z]'); if (z) lightbox(photos, +z.dataset.z);
+    if (e.target.closest('#vrm')) { video = null; drawV(); }
+    if (e.target.closest('#addspec')) { specs.push({ k: '', kr: '', v: '' }); drawSpecs(); }
+    const rs = e.target.closest('[data-rmsp]'); if (rs) { specs.splice(+rs.dataset.rmsp, 1); drawSpecs(); }
+    const ic = e.target.closest('.icons label'); if (ic) { $$('.icons label', el).forEach(x => x.classList.toggle('on', x === ic)); }
+    if (e.target.closest('#pdel')) {
+      if (!confirm(a('Mahsulot o\'chirilsinmi? Buni qaytarib bo\'lmaydi. Yashirish uchun «Saytda ko\'rsatish»ni o\'chiring.', 'Удалить товар? Это необратимо. Чтобы скрыть, снимите «Показывать на сайте».'))) return;
+      const { error } = await sb.from('products').delete().eq('id', p.id);
+      if (error) return toast(errText(error), 'bad');
+      S.products = S.products.filter(x => x.id !== p.id); ctx.go('#/admin/products');
+    }
+  });
+  form.addEventListener('submit', async e => {
+    e.preventDefault();
+    const v = Object.fromEntries(new FormData(form));
+    if (!v.title_uz.trim()) { form.title_uz.closest('.fld').classList.add('err'); form.title_uz.focus(); return; }
+    if (v.price === '' || +v.price < 0) { form.price.closest('.fld').classList.add('err'); form.price.focus(); return; }
+    const row = {
+      title_uz: v.title_uz.trim(), title_ru: v.title_ru.trim() || null, desc_uz: v.desc_uz.trim() || null, desc_ru: v.desc_ru.trim() || null,
+      brand: v.brand.trim() || null, category_id: +v.category_id || null, price: Math.round(+v.price),
+      old_price: v.old_price && +v.old_price > +v.price ? Math.round(+v.old_price) : null,
+      stock: Math.max(0, Math.round(+v.stock || 0)), sale_ends: v.sale_ends ? new Date(v.sale_ends).toISOString() : null,
+      is_active: !!v.is_active, photos, video_url: video, icon: v.icon || p.icon || 'box',
+      specs: specs.filter(s => s.k && s.v),
+    };
+    const btn = $('button[type=submit]', form); btn.disabled = true;
+    const q = isNew ? sb.from('products').insert(row).select().single() : sb.from('products').update(row).eq('id', p.id).select().single();
+    const { data: saved, error } = await q; btn.disabled = false;
+    if (error) return toast(errText(error), 'bad');
+    const i = S.products.findIndex(x => x.id === saved.id); if (i >= 0) S.products[i] = saved; else S.products.unshift(saved);
+    toast(t('saved'), 'ok'); if (isNew) ctx.go('#/admin/product/' + saved.id);
+  });
+}
+
+/* ======================= chat ======================= */
+async function chat(el, args, q) {
+  const cid = args[0];
+  el.innerHTML = `<h1 class="ph">${a('Xabarlar', 'Сообщения')}</h1><div class="inbox ${cid ? 'has-thread' : ''}"><div class="threads" id="threads"><div class="skel" style="height:200px"></div></div><div class="thread" id="thread"></div></div>`;
+  const loadThreads = async () => {
+    const { data: ms } = await sb.from('messages').select('customer_id, body, image, from_seller, read_at, created_at').order('created_at', { ascending: false }).limit(1000);
+    const th = new Map();
+    (ms || []).forEach(m => { if (!th.has(m.customer_id)) th.set(m.customer_id, { last: m, unread: 0 }); if (!m.from_seller && !m.read_at) th.get(m.customer_id).unread++; });
+    const ids = [...th.keys()];
+    const { data: profs } = ids.length ? await sb.from('profiles').select('id,name,phone').in('id', ids) : { data: [] };
+    const pm = new Map((profs || []).map(x => [x.id, x]));
+    $('#threads').innerHTML = ids.length ? ids.map(id => { const x = th.get(id), pr = pm.get(id) || {};
+      return `<a class="th ${id === cid ? 'on' : ''} ${x.unread ? 'unread' : ''}" href="#/admin/chat/${id}"><div class="ava">${esc((pr.name || '?').slice(0, 1).toUpperCase())}</div>
+        <div><b>${esc(pr.name || a('Mijoz', 'Клиент') + ' ' + id.slice(0, 4))}</b><p>${x.last.from_seller ? a('Siz: ', 'Вы: ') : ''}${esc(x.last.body || '📷')}</p></div>
+        <span class="muted small">${ago(x.last.created_at)}</span>${x.unread ? `<i class="bdg">${x.unread}</i>` : ''}</a>`; }).join('')
+      : `<p class="muted pad">${a('Hali xabar yo\'q', 'Сообщений пока нет')}</p>`;
+  };
+  await loadThreads();
+  if (!cid) { $('#thread').innerHTML = `<div class="chatempty">${UI.chat}<p>${a('Chap tomondan suhbatni tanlang', 'Выберите диалог слева')}</p></div>`; }
+  else {
+    const { data: pr } = await sb.from('profiles').select('*').eq('id', cid).maybeSingle();
+    const att = { orderId: q.get('order') ? +q.get('order') : null };
+    $('#thread').innerHTML = `<div class="chathd"><a href="#/admin/chat" class="ib show-m">${UI.back}</a><div class="ava">${esc(((pr && pr.name) || '?').slice(0, 1))}</div><div><b>${esc((pr && pr.name) || a('Mijoz', 'Клиент'))}</b><span class="muted small">${esc((pr && pr.phone) || '')}</span></div>
+      <a class="btn ghost sm" href="#/admin/orders" title="">${UI.box}</a></div>
+      <div class="msgs" id="msgs"></div>
+      <div class="quick">${[a('Assalomu alaykum! Ha, mavjud.', 'Здравствуйте! Да, в наличии.'), a('Buyurtmangiz tasdiqlandi.', 'Ваш заказ подтверждён.'), a('Bugun jo\'natamiz.', 'Отправим сегодня.'), a('Rahmat!', 'Спасибо!')].map(x => `<button type="button" class="chip" data-quick="${esc(x)}">${esc(x)}</button>`).join('')}</div>
+      <form class="composer" id="cmp"><label class="ib">${UI.image}<input type="file" accept="image/*" hidden id="cimg"></label><input id="ctext" placeholder="${t('typeMsg')}" autocomplete="off"><button class="ib send">${UI.send}</button></form>`;
+    let list = [];
+    const box = $('#msgs');
+    const load = async () => { const { data: ms } = await sb.from('messages').select('*').eq('customer_id', cid).order('created_at').limit(500); list = ms || []; draw(); markRead(); };
+    const draw = () => { box.innerHTML = renderMsgs(list, true); box.scrollTop = box.scrollHeight; };
+    const markRead = async () => { const ids = list.filter(x => !x.from_seller && !x.read_at).map(x => x.id); if (ids.length) { await sb.from('messages').update({ read_at: new Date().toISOString() }).in('id', ids); data.loadUnread(); loadThreads(); } };
+    await load();
+    const send = async (body, image) => {
+      try { const m = await data.sendMessage({ customerId: cid, body, image, ...att }); att.orderId = null; if (!list.some(x => x.id === m.id)) list.push(m); draw(); loadThreads(); }
+      catch (err) { toast(errText(err), 'bad'); }
+    };
+    $('#cmp').addEventListener('submit', e => { e.preventDefault(); const v = $('#ctext').value.trim(); if (!v) return; $('#ctext').value = ''; send(v); });
+    $('#cimg').onchange = async e => { const f = e.target.files[0]; if (!f) return; try { send(null, await uploadImage('uploads', `${S.user.id}/${uid()}.jpg`, f)); } catch (err) { toast(errText(err), 'bad'); } };
+    el.addEventListener('click', e => { const qb = e.target.closest('[data-quick]'); if (qb) { $('#ctext').value = qb.dataset.quick; $('#ctext').focus(); } });
+    ctx.onCleanup(data.onChange((k, m) => { if (k === 'message' && m && m.customer_id === cid) { const i = list.findIndex(x => x.id === m.id); if (i >= 0) list[i] = m; else list.push(m); draw(); markRead(); } }));
+  }
+  const lt = debounce(loadThreads, 300);
+  ctx.onCleanup(data.onChange(k => { if (k === 'message') lt(); }));
+}
+
+/* ======================= reviews ======================= */
+async function reviews(el) {
+  el.innerHTML = `<h1 class="ph">${a('Mijozlar sharhlari', 'Отзывы клиентов')}</h1><div id="rl"><div class="skel" style="height:120px"></div></div>`;
+  const { data: rv } = await sb.from('reviews').select('*').order('created_at', { ascending: false }).limit(300);
+  const list = rv || [];
+  $('#rl').innerHTML = list.length ? list.map(r => { const p = data.prod(r.product_id);
+    return `<div class="acard rvadm"><div class="rvh">${p ? thumb(p) : ''}<div><a href="#/p/${r.product_id}">${esc(p ? p.title_uz : '#' + r.product_id)}</a><div>${stars(r.rating)} <b>${esc(r.author || '')}</b> <span class="muted small">${dateFmt(r.created_at)}</span></div></div>
+      <button class="ib" data-delrv="${r.id}" title="${a('O\'chirish', 'Удалить')}">${UI.trash}</button></div>
+      ${r.body ? `<p>${esc(r.body)}</p>` : ''}${(r.photos || []).length ? `<div class="rvphotos sm">${r.photos.map(u => `<img src="${esc(u)}" data-lb="${esc(u)}" alt="">`).join('')}</div>` : ''}
+      <form class="replyf" data-rid="${r.id}"><input name="reply" placeholder="${a('Javob yozing…', 'Напишите ответ…')}" value="${esc(r.reply || '')}"><button class="btn sm">${r.reply ? a('Yangilash', 'Обновить') : a('Javob berish', 'Ответить')}</button></form></div>`; }).join('')
+    : `<p class="muted pad">${a('Sharhlar faqat yetkazib berilgan buyurtmalardan keyin paydo bo\'ladi.', 'Отзывы появляются только после доставленных заказов.')}</p>`;
+  el.addEventListener('submit', async e => {
+    const f = e.target.closest('.replyf'); if (!f) return; e.preventDefault();
+    const { error } = await sb.from('reviews').update({ reply: f.reply.value.trim() || null }).eq('id', f.dataset.rid);
+    toast(error ? errText(error) : t('saved'), error ? 'bad' : 'ok');
+  });
+  el.addEventListener('click', async e => {
+    const d = e.target.closest('[data-delrv]'); if (!d) return;
+    if (!confirm(a('Sharh o\'chirilsinmi?', 'Удалить отзыв?'))) return;
+    const { error } = await sb.from('reviews').delete().eq('id', d.dataset.delrv);
+    if (error) return toast(errText(error), 'bad'); d.closest('.acard').remove(); data.loadCatalog();
+  });
+}
+
+/* ======================= promos ======================= */
+async function promos(el) {
+  const { data: ps } = await sb.from('promos').select('*').order('created_at', { ascending: false });
+  el.innerHTML = `<h1 class="ph">${a('Promokodlar', 'Промокоды')}</h1>
+    <form class="acard" id="prf"><h3>${a('Yangi promokod', 'Новый промокод')}</h3>
+      <div class="row4"><label class="fld"><span>${a('Kod', 'Код')}</span><input name="code" required placeholder="YANGI10" style="text-transform:uppercase"></label>
+      <label class="fld"><span>${a('Chegirma %', 'Скидка %')}</span><input name="percent" type="number" min="1" max="90" required value="10"></label>
+      <label class="fld"><span>${a('Minimal summa', 'Мин. сумма')}</span><input name="min_total" type="number" min="0" value="0"></label>
+      <label class="fld"><span>${a('Amal qilish muddati', 'Действует до')}</span><input name="expires_at" type="date"></label></div>
+      <button class="btn">${UI.plus}${a('Qo\'shish', 'Добавить')}</button></form>
+    <div class="acard">${(ps || []).length ? `<table class="tbl"><tr><th>${a('Kod', 'Код')}</th><th>%</th><th>${a('Min.', 'Мин.')}</th><th>${a('Muddat', 'Срок')}</th><th>${a('Ishlatildi', 'Использован')}</th><th>${a('Faol', 'Активен')}</th><th></th></tr>
+      ${ps.map(p => `<tr><td><b>${esc(p.code)}</b></td><td>${p.percent}%</td><td>${money(p.min_total)}</td><td>${p.expires_at ? dateFmt(p.expires_at, false) : '∞'}</td><td>${p.uses}</td>
+      <td><label class="sw"><input type="checkbox" data-pact="${esc(p.code)}" ${p.active ? 'checked' : ''}><i></i></label></td><td><button class="ib" data-pdel="${esc(p.code)}">${UI.trash}</button></td></tr>`).join('')}</table>` : `<p class="muted">—</p>`}</div>`;
+  $('#prf').addEventListener('submit', async e => {
+    e.preventDefault(); const v = Object.fromEntries(new FormData(e.target));
+    const { error } = await sb.from('promos').insert({ code: v.code.trim().toUpperCase().replace(/\s/g, ''), percent: +v.percent, min_total: +v.min_total || 0, expires_at: v.expires_at ? new Date(v.expires_at + 'T23:59:59').toISOString() : null });
+    if (error) return toast(error.code === '23505' ? a('Bu kod allaqachon bor', 'Такой код уже есть') : errText(error), 'bad');
+    toast(t('saved'), 'ok'); promos(el);
+  });
+  el.addEventListener('change', async e => { const c = e.target.closest('[data-pact]'); if (c) { await sb.from('promos').update({ active: c.checked }).eq('code', c.dataset.pact); toast(t('saved'), 'ok'); } });
+  el.addEventListener('click', async e => { const d = e.target.closest('[data-pdel]'); if (d && confirm(a('O\'chirilsinmi?', 'Удалить?'))) { await sb.from('promos').delete().eq('code', d.dataset.pdel); promos(el); } });
+}
+
+/* ======================= store settings ======================= */
+async function store(el) {
+  const st = S.settings || {};
+  el.innerHTML = `<h1 class="ph">${a('Do\'kon sozlamalari', 'Настройки магазина')}</h1>
+    <form class="acard" id="sf"><h3>${a('Ma\'lumotlar', 'Данные')}</h3>
+      <div class="row2"><label class="fld"><span>${a('Do\'kon nomi', 'Название')}</span><input name="store_name" value="${esc(st.store_name || '')}"></label>
+      <label class="fld"><span>${t('phone')}</span><input name="phone" value="${esc(st.phone || '')}"></label></div>
+      <div class="row2"><label class="fld"><span>Telegram (${a('kanal yoki username', 'канал или username')})</span><input name="telegram" value="${esc(st.telegram || '')}"></label>
+      <label class="fld"><span>${a('Ombor manzili (olib ketish uchun)', 'Адрес склада (самовывоз)')}</span><input name="address" value="${esc(st.address || '')}"></label></div>
+      <div class="row2"><label class="fld"><span>${a('Yetkazish narxi, so\'m', 'Стоимость доставки, сум')}</span><input name="delivery_fee" type="number" min="0" value="${esc(st.delivery_fee ?? 0)}"></label>
+      <label class="fld"><span>${a('Bepul yetkazish, dan', 'Бесплатная доставка от')}</span><input name="free_delivery_from" type="number" min="0" value="${esc(st.free_delivery_from ?? 0)}"></label></div>
+      <label class="fld"><span>${a('E\'lon satri (uz)', 'Строка объявления (уз)')}</span><input name="announcement_uz" value="${esc(st.announcement_uz || '')}"></label>
+      <label class="fld"><span>${a('E\'lon satri (ru)', 'Строка объявления (ру)')}</span><input name="announcement_ru" value="${esc(st.announcement_ru || '')}"></label>
+      <button class="btn">${t('save')}</button></form>
+    <div class="acard"><h3>${a('Bannerlar (bosh sahifa)', 'Баннеры (главная)')}</h3><div id="bl"></div>
+      <button class="btn ghost sm" id="addb">${UI.plus}${a('Banner qo\'shish', 'Добавить баннер')}</button></div>
+    <div class="acard"><h3>${t('cats')}</h3><div id="cl"></div>
+      <form class="row gap" id="cf"><input name="name_uz" placeholder="${a('Nomi (uz)', 'Название (уз)')}" required><input name="name_ru" placeholder="${a('Nomi (ru)', 'Название (ру)')}" required><select name="icon">${ICON_KEYS.map(k => `<option>${k}</option>`).join('')}</select><button class="btn sm">${UI.plus}</button></form></div>
+    <form class="acard" id="pwf"><h3>${a('Parolni o\'zgartirish', 'Сменить пароль')}</h3>
+      <label class="fld"><span>${a('Yangi parol (kamida 10 belgi)', 'Новый пароль (минимум 10 символов)')}</span><input name="pw" type="password" minlength="10" autocomplete="new-password" required></label>
+      <button class="btn ghost">${t('save')}</button></form>`;
+  const drawB = async () => {
+    const { data: bs } = await sb.from('banners').select('*').order('sort');
+    $('#bl').innerHTML = (bs || []).map(b => `<form class="bedit" data-bid="${b.id}"><span class="bsw" style="background:${esc(b.color)}"></span>
+      <input name="title_uz" value="${esc(b.title_uz)}" placeholder="${a('Sarlavha (uz)', 'Заголовок (уз)')}"><input name="title_ru" value="${esc(b.title_ru || '')}" placeholder="${a('Sarlavha (ru)', 'Заголовок (ру)')}">
+      <input name="sub_uz" value="${esc(b.sub_uz || '')}" placeholder="${a('Matn (uz)', 'Текст (уз)')}"><input name="sub_ru" value="${esc(b.sub_ru || '')}" placeholder="${a('Matn (ru)', 'Текст (ру)')}">
+      <input name="color" type="color" value="${esc(b.color)}"><input name="link" value="${esc(b.link || '')}" placeholder="${a('Havola, masalan #/c/1', 'Ссылка, напр. #/c/1')}">
+      <label class="sw"><input type="checkbox" name="active" ${b.active ? 'checked' : ''}><i></i></label><button class="btn sm">${t('save')}</button><button type="button" class="ib" data-bdel="${b.id}">${UI.trash}</button></form>`).join('');
+  };
+  const drawC = () => {
+    $('#cl').innerHTML = S.cats.map(c => `<div class="crow"><span class="ci">${ICONS[c.icon] || ICONS.box}</span><b>${esc(c.name_uz)}</b><span class="muted">${esc(c.name_ru)}</span><span class="muted small">${S.products.filter(p => p.category_id === c.id).length} ${a('ta', 'шт')}</span><button class="ib" data-cdel="${c.id}">${UI.trash}</button></div>`).join('');
+  };
+  drawB(); drawC();
+  el.addEventListener('submit', async e => {
+    e.preventDefault(); const f = e.target; const v = Object.fromEntries(new FormData(f));
+    let error;
+    if (f.id === 'sf') { ({ error } = await sb.from('settings').update({ ...v, delivery_fee: +v.delivery_fee || 0, free_delivery_from: +v.free_delivery_from || 0, updated_at: new Date().toISOString() }).eq('id', 1)); if (!error) Object.assign(S.settings, v); }
+    else if (f.dataset.bid) { ({ error } = await sb.from('banners').update({ ...v, active: !!v.active }).eq('id', f.dataset.bid)); }
+    else if (f.id === 'cf') { const r = await sb.from('categories').insert({ ...v, sort: S.cats.length + 1 }).select().single(); error = r.error; if (!error) { S.cats.push(r.data); f.reset(); drawC(); } }
+    else if (f.id === 'pwf') { ({ error } = await sb.auth.updateUser({ password: v.pw })); if (!error) f.reset(); }
+    toast(error ? errText(error) : t('saved'), error ? 'bad' : 'ok');
+    if (!error) data.loadCatalog();
+  });
+  el.addEventListener('click', async e => {
+    if (e.target.closest('#addb')) { await sb.from('banners').insert({ title_uz: a('Yangi banner', 'Новый баннер'), color: '#7000ff', sort: 99, active: false }); drawB(); }
+    const bd = e.target.closest('[data-bdel]'); if (bd && confirm(a('O\'chirilsinmi?', 'Удалить?'))) { await sb.from('banners').delete().eq('id', bd.dataset.bdel); drawB(); data.loadCatalog(); }
+    const cd = e.target.closest('[data-cdel]');
+    if (cd && confirm(a('Kategoriya o\'chirilsinmi? Mahsulotlar o\'chmaydi, faqat kategoriyasiz qoladi.', 'Удалить категорию? Товары останутся без категории.'))) {
+      const { error } = await sb.from('categories').delete().eq('id', cd.dataset.cdel); if (error) return toast(errText(error), 'bad');
+      S.cats = S.cats.filter(c => c.id != cd.dataset.cdel); drawC();
+    }
+  });
+}
