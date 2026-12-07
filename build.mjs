@@ -9,9 +9,4 @@ for (const f of fs.readdirSync('public')) {
   if (/\.(html|js)$/.test(f)) c = c.toString().replaceAll('__V__', V);
   fs.writeFileSync('dist/' + f, c);
 }
-fs.writeFileSync('dist/vercel.json', JSON.stringify({ headers: [
-  { source: '/sw.js', headers: [{ key: 'Cache-Control', value: 'no-cache' }] },
-  { source: '/(chunk-.*|font-.*)', headers: [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }] },
-  { source: '/(.*)', headers: [{ key: 'X-Content-Type-Options', value: 'nosniff' }, { key: 'Referrer-Policy', value: 'strict-origin-when-cross-origin' }] },
-] }, null, 1));
 console.log('built', V);
