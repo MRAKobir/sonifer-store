@@ -618,3 +618,9 @@ html,body{overflow-x:clip}
   .aside nav a.on{border-color:var(--ac);background:var(--acs)}
   .aside nav a.tostore{margin:0;padding:7px 11px!important;border:1px solid var(--ac);color:var(--ac)}
 }
+.ptbl{display:flex;flex-direction:column;margin:6px 0 14px}
+.ptr{display:grid;grid-template-columns:minmax(0,1fr) 110px 110px;gap:10px;align-items:center;padding:8px 0;border-bottom:1px dashed var(--line);font-size:14px}
+.ptr:last-child{border:0}.ptr>.sw,.ptr>b,.ptr>span.small{justify-self:center;text-align:center}.pth b{font-size:12.5px;color:var(--mt)}
+@media(max-width:560px){.ptr{grid-template-columns:minmax(0,1fr) 64px 64px;font-size:13px}.pth b{font-size:11px}}
+input[readonly]{background:var(--bg2);color:var(--mt)}
+@media(max-width:760px){.strow{grid-template-areas:"ava meta rm" "sel sel sel"!important}.strow>select{grid-area:sel}}

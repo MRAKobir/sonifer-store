@@ -813,6 +813,12 @@ function setLang(l) {
 
 async function login(m) {
   if (S.isSeller) { go('#/admin'); return; }
+  if (TG) { // inside the Telegram app: staff are recognised by their Telegram account, no password
+    m.innerHTML = `<div class="loginf"><div class="lgm big">S</div><h1>${t('sellerLogin')}</h1>
+      <p class="chstat warn">${S.lang === 'ru' ? 'Этот Telegram-аккаунт ещё не в команде магазина. Попросите владельца прислать ссылку-приглашение (Сотрудники → Добавить сотрудника), откройте её и нажмите «Старт».' : 'Bu Telegram akkaunt hali do\'kon jamoasida yo\'q. Do\'kon egasidan taklif havolasini so\'rang (Xodimlar → Xodim qo\'shish), uni oching va «Start» ni bosing.'}</p>
+      <a class="btn lg full" href="#/">${UI.store}${S.lang === 'ru' ? 'Открыть магазин' : 'Do\'konni ochish'}</a></div>`;
+    return;
+  }
   m.innerHTML = `<form class="loginf" id="lf"><div class="lgm big">S</div><h1>${t('sellerLogin')}</h1>
     <label class="fld"><span>${t('email')}</span><input name="email" type="email" autocomplete="username" required></label>
     <label class="fld"><span>${t('password')}</span><input name="password" type="password" autocomplete="current-password" required></label>

@@ -8,17 +8,23 @@ let ctx, newOrders = 0;
 /* who can do what: owner = everything; manager = no profit / staff / promos / store settings; packer = orders only */
 const isOwner = () => S.role === 'owner';
 const isMgr = () => S.role === 'owner' || S.role === 'manager';
-const allowed = lvl => lvl === 'all' || (lvl === 'mgr' && isMgr()) || (lvl === 'owner' && isOwner());
+// what the owner allowed for this role (Xodimlar → Ruxsatlar); the database enforces the same rules
+const can = p => isOwner() || !!(((S.settings && S.settings.staff_perms) || {})[S.role] || {})[p];
+const allowed = lvl => lvl === 'all' || (lvl === 'mgr' && isMgr()) || (lvl === 'owner' && isOwner()) || (lvl.startsWith('p:') && can(lvl.slice(2)));
+const PERMS = () => [['products', a('Mahsulot qo\'shish va tahrirlash', 'Добавлять и редактировать товары')], ['prices', a('Narxlarni o\'zgartirish', 'Менять цены')],
+  ['delete', a('Mahsulotni o\'chirish', 'Удалять товары')], ['stock', a('Zaxira va ombor (kirim, hisobdan chiqarish)', 'Остатки и склад (приход, списание)')],
+  ['excel', a('Excel yuklab olish / yuklash', 'Excel выгрузка / загрузка')], ['cancel', a('Buyurtmani bekor qilish', 'Отменять заказы')],
+  ['dashboard', a('Tushum va statistika (foydasiz)', 'Выручка и статистика (без прибыли)')], ['customers', a('Mijozlar ro\'yxati', 'Список клиентов')], ['chat', a('Mijozlar bilan chat', 'Чат с клиентами')]];
 const ROLE = () => ({ owner: a('Ega', 'Владелец'), manager: a('Menejer', 'Менеджер'), packer: a('Qadoqlovchi / kuryer', 'Упаковщик / курьер') });
 const REASON = () => ({ receive: a('Kirim', 'Приход'), sale: a('Sotuv', 'Продажа'), cancel: a('Bekor qilindi', 'Отмена'), writeoff: a('Hisobdan chiqarildi', 'Списание'),
   return: a('Mijoz qaytardi', 'Возврат'), adjust: a('Tuzatish', 'Корректировка'), inventory: a('Inventarizatsiya', 'Инвентаризация'), import: 'Excel', edit: a('Tahrirlash', 'Редактирование'), initial: a('Boshlang\'ich', 'Начальный') });
 const TABS = () => [
-  ['', UI.chart, a('Bosh panel', 'Обзор'), null, 'mgr'],
+  ['', UI.chart, a('Bosh panel', 'Обзор'), null, 'p:dashboard'],
   ['orders', UI.box, a('Buyurtmalar', 'Заказы'), 'aOrd', 'all'],
   ['products', UI.tag, a('Mahsulotlar', 'Товары'), null, 'all'],
-  ['stock', UI.truck, a('Ombor', 'Склад'), null, 'mgr'],
-  ['customers', UI.user, a('Mijozlar', 'Клиенты'), null, 'mgr'],
-  ['chat', UI.chat, a('Xabarlar', 'Сообщения'), 'aChat', 'mgr'],
+  ['stock', UI.truck, a('Ombor', 'Склад'), null, 'p:stock'],
+  ['customers', UI.user, a('Mijozlar', 'Клиенты'), null, 'p:customers'],
+  ['chat', UI.chat, a('Xabarlar', 'Сообщения'), 'aChat', 'p:chat'],
   ['reviews', UI.star, a('Sharhlar', 'Отзывы'), null, 'mgr'],
   ['promos', UI.tag, a('Promokodlar', 'Промокоды'), null, 'owner'],
   ['staff', UI.shield, a('Xodimlar', 'Сотрудники'), null, 'owner'],
@@ -110,7 +116,7 @@ async function dash(el) {
 /* ======================= orders ======================= */
 async function orders(el, args, q) {
   let st = q.get('st') || 'all', text = q.get('q') || '', from = '', to = '', shown = [];
-  el.innerHTML = `<div class="ahead"><h1 class="ph">${a('Buyurtmalar', 'Заказы')}</h1>${isMgr() ? `<button class="btn ghost sm" id="oexp">${UI.download}Excel</button>` : ''}</div>
+  el.innerHTML = `<div class="ahead"><h1 class="ph">${a('Buyurtmalar', 'Заказы')}</h1>${can('excel') ? `<button class="btn ghost sm" id="oexp">${UI.download}Excel</button>` : ''}</div>
     <div class="toolbar"><div class="chips">${['all', 'new', 'confirmed', 'packed', 'shipped', 'delivered', 'cancelled'].map(s => `<button class="chip ${st === s ? 'on' : ''}" data-st="${s}">${s === 'all' ? t('all') : t('st_' + s)}<i id="c_${s}"></i></button>`).join('')}</div>
       <input class="srch" placeholder="${a('№, ism yoki telefon', '№, имя или телефон')}" id="osq" value="${esc(text)}"></div>
     <div class="toolbar dates"><label>${a('dan', 'с')} <input type="date" id="ofrom"></label><label>${a('gacha', 'по')} <input type="date" id="oto"></label>
@@ -130,7 +136,7 @@ async function orders(el, args, q) {
     if (text) { const x = text.toLowerCase(); list = list.filter(o => String(o.id).includes(x) || o.name.toLowerCase().includes(x) || o.phone.replace(/\D/g, '').includes(x.replace(/\D/g, '') || '§') || (o.tracking || '').toLowerCase().includes(x)); }
     shown = list;
     const live = list.filter(o => o.status !== 'cancelled');
-    $('#osum').textContent = isMgr() ? `${live.length} ${a('ta', 'шт')} · ${money(live.reduce((s2, o) => s2 + o.total, 0))}` : '';
+    $('#osum').textContent = can('dashboard') ? `${live.length} ${a('ta', 'шт')} · ${money(live.reduce((s2, o) => s2 + o.total, 0))}` : '';
     $('#olist').innerHTML = list.length ? `<div class="otable">${list.map(o => `<a class="orow ${o.status === 'new' ? 'isnew' : ''}" href="#/admin/order/${o.id}">
       <b>#${o.id}</b><span class="oname">${esc(o.name)}<em>${esc(o.phone)}</em></span><span class="muted small">${esc(o.region || t(o.delivery))}</span>
       <span class="muted small">${ago(o.created_at)}</span><span>${o.order_items.reduce((s, i) => s + i.qty, 0)} ${a('ta', 'шт')}</span><strong>${money(o.total)}</strong>
@@ -188,7 +194,7 @@ async function order(el, args) {
           <textarea id="snote" rows="2" placeholder="${a('Mijozga izoh (ixtiyoriy): masalan, kuryer 14:00 da keladi', 'Комментарий клиенту (необязательно): например, курьер будет в 14:00')}"></textarea>
           <div class="row gap wrapr">
             ${next ? `<button class="btn" data-set="${next}">${UI.check}${nextLbl[next]}</button>` : ''}
-            ${o.status !== 'cancelled' && o.status !== 'delivered' && isMgr() ? `<button class="btn ghost danger" data-set="cancelled">${a('Bekor qilish', 'Отменить')}</button>` : ''}
+            ${o.status !== 'cancelled' && o.status !== 'delivered' && can('cancel') ? `<button class="btn ghost danger" data-set="cancelled">${a('Bekor qilish', 'Отменить')}</button>` : ''}
           </div>
           ${o.status !== 'cancelled' ? `<details class="small"><summary>${a('Boshqa holat', 'Другой статус')}</summary><div class="chips">${STATUSES.filter(s => s !== o.status).map(s => `<button class="chip" data-set="${s}">${t('st_' + s)}</button>`).join('')}</div></details>` : ''}
           ${o.delivery !== 'pickup' && o.status !== 'cancelled' ? `<form class="trk" id="trkf"><label class="fld"><span>${a('Trek raqami (pochta / BTS)', 'Трек-номер (почта / BTS)')}</span><input name="tracking" value="${esc(o.tracking || '')}" placeholder="BTS 123456789"></label><button class="btn ghost sm">${t('save')}</button></form>
@@ -226,13 +232,13 @@ async function order(el, args) {
 async function products(el, args, q) {
   let f = { text: '', cat: '', st: q.get('st') || '' };
   el.innerHTML = `<div class="ahead"><h1 class="ph">${a('Mahsulotlar', 'Товары')} <span class="muted" id="pc"></span></h1>
-    ${isMgr() ? `<div class="row gap wrapr"><button class="btn ghost sm" data-x="export">${UI.download}Excel</button>
-      <label class="btn ghost sm">${UI.upload}${a('Excel yuklash', 'Загрузить Excel')}<input type="file" accept=".xlsx,.xls,.csv" hidden id="ximp"></label>
-      <a class="btn sm" href="#/admin/product/new">${UI.plus}${a('Yangi mahsulot', 'Новый товар')}</a></div>` : ''}</div>
+    ${can('excel') || can('products') ? `<div class="row gap wrapr">${can('excel') ? `<button class="btn ghost sm" data-x="export">${UI.download}Excel</button>` : ''}
+      ${can('excel') && can('products') && can('prices') && can('stock') ? `<label class="btn ghost sm">${UI.upload}${a('Excel yuklash', 'Загрузить Excel')}<input type="file" accept=".xlsx,.xls,.csv" hidden id="ximp"></label>` : ''}
+      ${can('products') ? `<a class="btn sm" href="#/admin/product/new">${UI.plus}${a('Yangi mahsulot', 'Новый товар')}</a>` : ''}</div>` : ''}</div>
     <div class="toolbar"><input class="srch" placeholder="${a('Nomi, brend, № yoki shtrix-kod', 'Название, бренд, № или штрихкод')}" id="psq"><button class="btn ghost sm" data-x="scan" title="${a('Shtrix-kodni skanerlash', 'Сканировать штрихкод')}">${UI.search}${a('Skaner', 'Сканер')}</button>
       <select id="pcat"><option value="">${t('cats')}: ${t('all')}</option>${S.cats.map(c => `<option value="${c.id}">${esc(c.name_uz)}</option>`).join('')}</select>
       <select id="pst"><option value="">${a('Barchasi', 'Все')}</option><option value="low" ${f.st === 'low' ? 'selected' : ''}>${a('Kam qolgan (≤3)', 'Мало (≤3)')}</option><option value="out">${a('Tugagan', 'Нет в наличии')}</option><option value="off">${a('Yashirilgan', 'Скрытые')}</option></select></div>
-    ${isMgr() ? `<p class="muted small">${a('Zaxirani shu yerda tez o\'zgartiring: − / + yoki sonni yozing — avtomatik saqlanadi va mijozlar darhol ko\'radi. Har bir o\'zgarish «Ombor» tarixiga yoziladi.', 'Меняйте остаток прямо здесь: − / + или введите число — сохраняется сразу, клиенты видят мгновенно. Каждое изменение попадает в историю «Склада».')}</p>` : ''}
+    ${can('stock') ? `<p class="muted small">${a('Zaxirani shu yerda tez o\'zgartiring: − / + yoki sonni yozing — avtomatik saqlanadi va mijozlar darhol ko\'radi. Har bir o\'zgarish «Ombor» tarixiga yoziladi.', 'Меняйте остаток прямо здесь: − / + или введите число — сохраняется сразу, клиенты видят мгновенно. Каждое изменение попадает в историю «Склада».')}</p>` : ''}
     <div id="plist"></div>`;
   const draw = () => {
     let list = [...S.products];
@@ -246,10 +252,10 @@ async function products(el, args, q) {
       <a href="#/admin/product/${p.id}" class="pimg">${thumb(p)}</a>
       <div class="pmeta"><a href="#/admin/product/${p.id}">${esc(p.title_uz)}</a><span class="muted small">#${p.id} · ${esc((S.cats.find(c => c.id === p.category_id) || {}).name_uz || '—')} · ${t('sold', p.sold)}${p.reviews_count ? ` · ★ ${p.rating}` : ''}</span></div>
       <div class="pprice2"><b>${money(p.price)}</b>${pct(p) ? `<s>${money(p.old_price)}</s>` : ''}</div>
-      ${isMgr() ? `<div class="sedit"><button data-d="-1">−</button><input type="number" min="0" value="${p.stock}" data-stock="${p.id}" aria-label="stock"><button data-d="1">+</button></div>` : `<div class="sedit ro"><b>${p.stock}</b></div>`}
+      ${can('stock') ? `<div class="sedit"><button data-d="-1">−</button><input type="number" min="0" value="${p.stock}" data-stock="${p.id}" aria-label="stock"><button data-d="1">+</button></div>` : `<div class="sedit ro"><b>${p.stock}</b></div>`}
       <span class="stock ${stockOf(p).cls}">${stockOf(p).txt}</span>
-      ${isMgr() ? `<label class="sw" title="${a('Saytda ko\'rinadi', 'Видно на сайте')}"><input type="checkbox" data-active="${p.id}" ${p.is_active ? 'checked' : ''}><i></i></label>` : '<span></span>'}
-      <div class="pact">${isMgr() ? `<a class="ib" href="#/admin/product/${p.id}" title="${a('Tahrirlash', 'Изменить')}">${UI.edit}</a><button class="ib" data-dup="${p.id}" title="${a('Nusxa', 'Копия')}">${UI.copy}</button>` : ''}<a class="ib" href="#/p/${p.id}" title="${a('Saytda', 'На сайте')}">${UI.eye}</a></div>
+      ${can('products') ? `<label class="sw" title="${a('Saytda ko\'rinadi', 'Видно на сайте')}"><input type="checkbox" data-active="${p.id}" ${p.is_active ? 'checked' : ''}><i></i></label>` : '<span></span>'}
+      <div class="pact">${can('products') ? `<a class="ib" href="#/admin/product/${p.id}" title="${a('Tahrirlash', 'Изменить')}">${UI.edit}</a><button class="ib" data-dup="${p.id}" title="${a('Nusxa', 'Копия')}">${UI.copy}</button>` : ''}<a class="ib" href="#/p/${p.id}" title="${a('Saytda', 'На сайте')}">${UI.eye}</a></div>
     </div>`).join('')}</div>`;
   };
   draw();
@@ -293,7 +299,7 @@ async function products(el, args, q) {
       const code = await scanBarcode(); if (!code) return;
       const hit = S.products.find(p => p.barcode === code);
       if (hit) ctx.go('#/admin/product/' + hit.id);
-      else if (isMgr() && confirm(a(`«${code}» shtrix-kodli mahsulot yo'q. Yangi mahsulot qo'shilsinmi?`, `Товара со штрихкодом «${code}» нет. Создать новый?`))) ctx.go('#/admin/product/new?barcode=' + encodeURIComponent(code));
+      else if (can('products') && confirm(a(`«${code}» shtrix-kodli mahsulot yo'q. Yangi mahsulot qo'shilsinmi?`, `Товара со штрихкодом «${code}» нет. Создать новый?`))) ctx.go('#/admin/product/new?barcode=' + encodeURIComponent(code));
       else { f.text = code; $('#psq').value = code; draw(); }
     }
   });
@@ -340,7 +346,7 @@ async function importXlsx(file) {
 }
 
 async function product(el, args, q) {
-  if (!isMgr()) { ctx.go('#/admin/products'); return; }
+  if (!can('products')) { ctx.go('#/admin/products'); return; }
   const isNew = args[0] === 'new';
   const p = isNew ? { title_uz: '', title_ru: '', desc_uz: '', desc_ru: '', brand: '', price: '', old_price: '', stock: 1, specs: [], photos: [], icon: 'box', is_active: true, category_id: S.cats[0] && S.cats[0].id, barcode: (q && q.get('barcode')) || '' } : { ...data.prod(args[0]) };
   if (!isNew && !p.id) { el.innerHTML = `<p class="pad">${a('Topilmadi', 'Не найдено')}</p>`; return; }
@@ -372,14 +378,14 @@ async function product(el, args, q) {
           <label class="fld"><span>${a('Tavsif (o\'zbekcha)', 'Описание (узб.)')}</span><textarea name="desc_uz" rows="4">${esc(p.desc_uz || '')}</textarea></label>
           <label class="fld"><span>${a('Tavsif (ruscha)', 'Описание (рус.)')}</span><textarea name="desc_ru" rows="3">${esc(p.desc_ru || '')}</textarea></label></div>
         <div class="acard"><h3>${a('Narx va zaxira', 'Цена и остаток')}</h3>
-          <div class="row2"><label class="fld"><span>${a('Narx, so\'m', 'Цена, сум')} *</span><input name="price" type="number" inputmode="numeric" min="0" required value="${esc(p.price)}"></label>
-            <label class="fld"><span>${a('Eski narx (chegirma uchun)', 'Старая цена (для скидки)')}</span><input name="old_price" type="number" inputmode="numeric" min="0" value="${esc(p.old_price || '')}"></label></div>
+          <div class="row2"><label class="fld"><span>${a('Narx, so\'m', 'Цена, сум')} *</span><input name="price" ${!isNew && !can('prices') ? 'readonly title="Ruxsat yo\'q"' : ''} type="number" inputmode="numeric" min="0" required value="${esc(p.price)}"></label>
+            <label class="fld"><span>${a('Eski narx (chegirma uchun)', 'Старая цена (для скидки)')}</span><input name="old_price" ${!isNew && !can('prices') ? 'readonly title="Ruxsat yo\'q"' : ''} type="number" inputmode="numeric" min="0" value="${esc(p.old_price || '')}"></label></div>
           <p class="muted small" id="dpct"></p>
-          <div class="row2"><label class="fld"><span>${a('Omborda, dona', 'На складе, шт')}</span><input name="stock" type="number" inputmode="numeric" min="0" value="${esc(p.stock)}"></label>
+          <div class="row2"><label class="fld"><span>${a('Omborda, dona', 'На складе, шт')}</span><input name="stock" ${!isNew && !can('stock') ? 'readonly' : ''} type="number" inputmode="numeric" min="0" value="${esc(p.stock)}"></label>
             <label class="fld"><span>${a('Aksiya tugashi (taymer)', 'Конец акции (таймер)')}</span><input name="sale_ends" type="datetime-local" value="${sale}"></label></div>
           ${isOwner() ? `<div class="row2"><label class="fld"><span>${a('Tannarx (kelish narxi), so\'m', 'Себестоимость (закупка), сум')} 🔒</span><input name="cost" type="number" inputmode="numeric" min="0" value="${cost ?? ''}" placeholder="${a('faqat siz ko\'rasiz', 'видите только вы')}"></label><p class="muted small marg" id="marg"></p></div>` : ''}
-          <div class="row2"><label class="fld"><span>${a('Ulgurji narx (dona uchun)', 'Оптовая цена (за шт)')}</span><input name="wholesale_price" type="number" inputmode="numeric" min="0" value="${esc(p.wholesale_price ?? '')}"></label>
-            <label class="fld"><span>${a('Ulgurji — kamida necha dona', 'Опт — от скольких шт')}</span><input name="wholesale_min" type="number" inputmode="numeric" min="2" value="${esc(p.wholesale_min ?? '')}" placeholder="3"></label></div>
+          <div class="row2"><label class="fld"><span>${a('Ulgurji narx (dona uchun)', 'Оптовая цена (за шт)')}</span><input name="wholesale_price" ${!isNew && !can('prices') ? 'readonly title="Ruxsat yo\'q"' : ''} type="number" inputmode="numeric" min="0" value="${esc(p.wholesale_price ?? '')}"></label>
+            <label class="fld"><span>${a('Ulgurji — kamida necha dona', 'Опт — от скольких шт')}</span><input name="wholesale_min" ${!isNew && !can('prices') ? 'readonly title="Ruxsat yo\'q"' : ''} type="number" inputmode="numeric" min="2" value="${esc(p.wholesale_min ?? '')}" placeholder="3"></label></div>
           <label class="chk"><input type="checkbox" name="preorder" ${p.preorder ? 'checked' : ''}><span>${a('Tugasa ham buyurtma qabul qilish (oldindan buyurtma)', 'Принимать заказы, даже когда нет в наличии (предзаказ)')}</span></label>
           <label class="fld" id="pdays" ${p.preorder ? '' : 'hidden'}><span>${a('Qancha kunda keladi', 'Через сколько дней привезём')}</span><input name="preorder_days" value="${esc(p.preorder_days || '')}" placeholder="5-7"></label>
           <label class="chk"><input type="checkbox" name="is_active" ${p.is_active ? 'checked' : ''}><span>${a('Saytda ko\'rsatish', 'Показывать на сайте')}</span></label></div>
@@ -388,7 +394,7 @@ async function product(el, args, q) {
             <label class="fld"><span>${a('Variant nomi (rang / model)', 'Название варианта (цвет / модель)')}</span><input name="variant_label" value="${esc(p.variant_label || '')}" placeholder="${a('Qora, 1.7 L', 'Чёрный, 1.7 л')}"></label></div>
           <label class="fld"><span>${a('Variantlar guruhi — bir xil nom bergan mahsulotlar bitta sahifada tanlov bo\'lib chiqadi', 'Группа вариантов — товары с одинаковой группой показываются как выбор на одной странице')}</span><input name="variant_group" value="${esc(p.variant_group || '')}" list="vgroups" placeholder="${a('masalan: xiaomi-kettle-2', 'например: xiaomi-kettle-2')}"><datalist id="vgroups">${groups.map(g => `<option value="${esc(g)}">`).join('')}</datalist></label>
           ${!isNew ? `<h4>${a('Zaxira tarixi', 'История остатка')}</h4><div id="pmoves" class="moves sm"><div class="skel" style="height:60px"></div></div><a class="small" href="#/admin/stock?p=${p.id}">${a('Hammasi', 'Все')} →</a>` : ''}</div>
-        <div class="row gap stick"><button class="btn lg" type="submit">${t('save')}</button>${!isNew ? `<button type="button" class="btn ghost danger" id="pdel">${UI.trash}${a('O\'chirish', 'Удалить')}</button>` : ''}</div>
+        <div class="row gap stick"><button class="btn lg" type="submit">${t('save')}</button>${!isNew && can('delete') ? `<button type="button" class="btn ghost danger" id="pdel">${UI.trash}${a('O\'chirish', 'Удалить')}</button>` : ''}</div>
       </div>
     </form>`;
   const form = $('#pf');
@@ -677,10 +683,16 @@ async function staff(el) {
         <label class="fld"><span>${a('Lavozimi', 'Роль')}</span><select name="role"><option value="manager">${ROLE().manager}</option><option value="packer">${ROLE().packer}</option><option value="owner">${ROLE().owner}</option></select></label></div>
       <button class="btn">${UI.plus}${a('Taklif havolasini yaratish', 'Создать ссылку-приглашение')}</button>
       <div id="invout"></div></form>
+    <form class="acard" id="permf"><h3>${a('Ruxsatlar — xodim nimani qila oladi', 'Права — что может сотрудник')}</h3>
+      <p class="muted small">${a('Belgilang va saqlang. Darhol ishlaydi. Foyda, tannarx, xodimlar, promokodlar va sozlamalar faqat Egada.', 'Отметьте и сохраните — действует сразу. Прибыль, себестоимость, сотрудники, промокоды и настройки — только у владельца.')}</p>
+      <div class="ptbl"><div class="ptr pth"><span></span><b>${ROLE().manager}</b><b>${ROLE().packer}</b></div>
+      ${PERMS().map(([k, l]) => { const sp = S.settings.staff_perms || {}; return `<div class="ptr"><span>${l}</span>${['manager', 'packer'].map(r => `<label class="sw"><input type="checkbox" name="${r}.${k}" ${(sp[r] || {})[k] ? 'checked' : ''}><i></i></label>`).join('')}</div>`; }).join('')}
+      <div class="ptr"><span>${a('Buyurtmalarni ko\'rish va holatini o\'zgartirish', 'Видеть заказы и менять статус')}</span><span class="muted small">✓ ${t('all')}</span><span class="muted small">✓</span></div></div>
+      <button class="btn">${t('save')}</button></form>
     <div class="acard roles"><h3>${a('Kim nimani qila oladi', 'Кто что может')}</h3>
       <div class="kv"><span>${ROLE().owner}</span><b>${a('Hammasi: foyda va tannarx, xodimlar, promokodlar, do\'kon sozlamalari', 'Всё: прибыль и себестоимость, сотрудники, промокоды, настройки магазина')}</b></div>
-      <div class="kv"><span>${ROLE().manager}</span><b>${a('Buyurtmalar, mahsulotlar, ombor, mijozlar, chat, sharhlar. Foyda va tannarxni ko\'rmaydi.', 'Заказы, товары, склад, клиенты, чат, отзывы. Не видит прибыль и себестоимость.')}</b></div>
-      <div class="kv"><span>${ROLE().packer}</span><b>${a('Faqat buyurtmalar: qadoqlash, jo\'natish, trek raqami. Bekor qila olmaydi, narxlarni o\'zgartira olmaydi.', 'Только заказы: упаковка, отправка, трек-номер. Не может отменять заказы и менять цены.')}</b></div></div>`;
+      <div class="kv"><span>${ROLE().manager}</span><b>${a('Buyurtmalar, sharhlar va yuqorida siz belgilagan ishlar. Foyda va tannarxni hech qachon ko\'rmaydi.', 'Заказы, отзывы и то, что вы отметили выше. Прибыль и себестоимость не видит никогда.')}</b></div>
+      <div class="kv"><span>${ROLE().packer}</span><b>${a('Buyurtmalar: qadoqlash, jo\'natish, trek raqami — va yuqorida siz belgilagan ishlar.', 'Заказы: упаковка, отправка, трек-номер — и то, что вы отметили выше.')}</b></div></div>`;
   const draw = async () => {
     const { data: list, error } = await sb.rpc('staff_list');
     const box = $('#stl'); if (!box) return;
@@ -714,6 +726,15 @@ async function staff(el) {
       const { data: l2 } = await sb.rpc('staff_list'); if ((l2 || []).length > n0) { clearInterval(iv); toast(a('Yangi xodim qo\'shildi ✓', 'Новый сотрудник добавлен ✓'), 'ok'); draw(); }
     }, 4000);
     ctx.onCleanup(() => clearInterval(iv));
+  });
+  $('#permf').addEventListener('submit', async e => {
+    e.preventDefault(); const fm = e.target; const perms = { manager: {}, packer: {} };
+    PERMS().forEach(([k]) => ['manager', 'packer'].forEach(r => { perms[r][k] = fm.elements[r + '.' + k].checked; }));
+    const b = $('button', fm); b.disabled = true;
+    const { error } = await sb.from('settings').update({ staff_perms: perms, updated_at: new Date().toISOString() }).eq('id', 1);
+    b.disabled = false;
+    if (error) return toast(errText(error), 'bad');
+    S.settings.staff_perms = perms; toast(a('Ruxsatlar saqlandi — xodimlar darhol ko\'radi', 'Права сохранены — действуют сразу'), 'ok');
   });
   el.addEventListener('change', async e => {
     const s2 = e.target.closest('[data-role]'); if (!s2) return;
