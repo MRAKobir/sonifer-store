@@ -729,8 +729,8 @@ async function profile(m) {
     <div class="setrow"><span>${UI.globe}${t('lang')}</span><div class="seg"><button data-lang="uz" class="${S.lang === 'uz' ? 'on' : ''}">O'zbekcha</button><button data-lang="ru" class="${S.lang === 'ru' ? 'on' : ''}">Русский</button></div></div>
     <div class="setrow"><span>${UI.moon}${t('theme')}</span><div class="seg">${['light', 'dark', 'auto'].map(x => `<button data-set-theme="${x}" class="${S.theme === x ? 'on' : ''}">${t(x)}</button>`).join('')}</div></div>
     ${!standalone && !TG ? `<button class="btn ghost full" data-act="install">${UI.install}${t('install')}</button>` : ''}
-    <div class="menu small">
-      ${S.isSeller ? `<a href="#/admin">${UI.store}<span>${t('sellerPanel')}</span>›</a>` : `<a href="#/login">${UI.store}<span>${t('sellerLogin')}</span>›</a>`}
+    <div class="menu small" ${!S.isSeller && (data.isGuest() || TG) ? 'hidden' : ''}>
+      ${S.isSeller ? `<a href="#/admin">${UI.store}<span>${t('sellerPanel')}</span>›</a>` : ''}
       ${!data.isGuest() && !TG ? `<a href="#" data-act="logout">${UI.back}<span>${t('logout')}</span></a>` : ''}
     </div></div>`;
   m.addEventListener('click', async e => {
