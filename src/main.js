@@ -471,8 +471,10 @@ async function checkout(m) {
   const lines = data.cartLines();
   if (!lines.length) { go('#/cart'); return; }
   if (!S.user) { m.innerHTML = emptyState(UI.user, t('authOff'), '', `<a class="btn" href="#/cart">${t('back')}</a>`); return; }
-  const pr = S.profile || {};
-  const f = { delivery: pr.region && pr.region !== REGIONS[0] ? 'post' : 'courier', payment: 'cash' };
+  // pre-fill from the last delivery used (falls back to the profile owner's details)
+  const ld = Object.fromEntries(Object.entries((S.profile && S.profile.last_delivery) || {}).filter(([, v]) => v != null && v !== ''));
+  const pr = { ...(S.profile || {}), ...ld };
+  const f = { delivery: pr.delivery || (pr.region && pr.region !== REGIONS[0] ? 'post' : 'courier'), payment: 'cash' };
   const fee = () => {
     const tot = totals(data.cartLines());
     if (f.delivery === 'pickup') return 0;

@@ -265,7 +265,10 @@ export async function placeOrder(form) {
   if (error) throw error;
   S.cart = {}; S.promo = null; lsSet('cart', {}); emit('cart');
   loadCatalog().then(() => emit('products')).catch(() => {}); // fresh stock right away, even if live updates lag
-  S.profile = { ...(S.profile || {}), name: form.name, phone: form.phone, region: form.region, address: form.address };
+  // remember these delivery details for next time; the owner's own name/phone stay as they are
+  const p = S.profile || {};
+  S.profile = { ...p, name: p.name || form.name, phone: p.phone || form.phone, region: p.region || form.region, address: p.address || form.address,
+    last_delivery: { name: form.name, phone: form.phone, region: form.region, address: form.address, delivery: form.delivery } };
   return data;
 }
 export async function checkPromo(code, subtotal) {
