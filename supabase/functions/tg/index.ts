@@ -45,6 +45,7 @@ const STATUS: Record<string, [string, string]> = {
   new: ['🆕 Yangi', '🆕 Новый'], confirmed: ['✅ Tasdiqlandi', '✅ Подтверждён'], packed: ['📦 Qadoqlandi', '📦 Упакован'],
   shipped: ["🚚 Yo'lda", '🚚 В пути'], delivered: ['🎉 Yetkazildi', '🎉 Доставлен'], cancelled: ['❌ Bekor qilindi', '❌ Отменён'],
 };
+const ROLE_TXT: Record<string, string> = { owner: "Ega (to'liq huquq)", manager: 'Menejer', packer: 'Qadoqlovchi / kuryer' };
 const DELIV: Record<string, string> = { pickup: 'Olib ketish', courier: 'Kuryer', post: 'Pochta / BTS' };
 const PAY: Record<string, string> = { cash: 'Naqd', card: 'Karta (qabulda)', transfer: "Kartaga o'tkazma" };
 
@@ -159,6 +160,15 @@ async function handleNotify(b: Record<string, unknown>) {
   const type = String(b.type);
   if (type === 'daily') return dailySummary();
   if (type === 'backup') return weeklyBackup();
+  if (type === 'staff_removed') {
+    for (const chat of (b.chats as number[]) ?? []) await tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', text: "❌ <b>Siz Sonifer jamoasidan chiqarildingiz.</b>\n\nSotuvchi paneliga kirish yopildi, buyurtma xabarlari endi kelmaydi." });
+    return;
+  }
+  if (type === 'staff_role') {
+    const { data: ch } = await db.from('tg_sellers').select('chat_id').eq('user_id', String(b.user_id));
+    for (const r of ch ?? []) await tg('sendMessage', { chat_id: r.chat_id, parse_mode: 'HTML', text: `🔄 Lavozimingiz o'zgardi: <b>${ROLE_TXT[String(b.role)] ?? b.role}</b>\n\nPanelni qayta oching — yangi ruxsatlar darhol ishlaydi.`, reply_markup: { inline_keyboard: [[openBtn('📋 Sotuvchi paneli', '#/admin')]] } });
+    return;
+  }
   if (type === 'order_new') {
     const id = Number(b.id); const s = await orderText(id, true); if (!s) return;
     for (const chat of await sellerChats()) await tg('sendMessage', { chat_id: chat, text: s.text, parse_mode: 'HTML', reply_markup: sellerKb(id, 'new') });
@@ -254,7 +264,9 @@ async function productPost(id: number) {
 /* ---------------- webhook ---------------- */
 async function handleUpdate(u: Record<string, any>) {
   if (u.message) {
-    const m = u.message; const chat = m.chat.id; const text: string = m.text || '';
+    const m = u.message; const chat = m.chat.id; let text: string = m.text || '';
+    // a t.me/...?start=... link pasted as text works the same as tapping it
+    const pasted = text.match(/[?&]start=([A-Za-z0-9_]+)/); if (pasted) text = '/start ' + pasted[1];
     const ru = m.from?.language_code === 'ru';
     if (m.chat.type !== 'private') return;
     if (text.startsWith('/start')) {
@@ -278,8 +290,7 @@ async function handleUpdate(u: Record<string, any>) {
           const { uid } = await ensureUser(t); await saveTgProfile(uid, t);
           const r = await db.rpc('bot_accept_invite', { p_code: arg.slice(2), p_user: uid, p_chat: chat, p_name: tgName(t) });
           if (r.error) throw r.error;
-          const roleTxt: Record<string, string> = { owner: 'Ega (to\'liq huquq)', manager: 'Menejer', packer: 'Qadoqlovchi / kuryer' };
-          return tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', text: `✅ <b>Siz Sonifer jamoasiga qo'shildingiz!</b>\n\nLavozim: <b>${roleTxt[String(r.data)] ?? r.data}</b>\n\nYangi buyurtmalar shu chatga keladi. Panelni pastdagi tugma orqali oching — parol kerak emas.`,
+          return tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', text: `✅ <b>Siz Sonifer jamoasiga qo'shildingiz!</b>\n\nLavozim: <b>${ROLE_TXT[String(r.data)] ?? r.data}</b>\n\nYangi buyurtmalar shu chatga keladi. Panelni pastdagi tugma orqali oching — parol kerak emas.`,
             reply_markup: { inline_keyboard: [[openBtn('📋 Sotuvchi paneli', '#/admin')]] } });
         } catch (e) {
           return tg('sendMessage', { chat_id: chat, text: "Taklif havolasi eskirgan yoki ishlatilgan. Do'kon egasidan yangi havola so'rang." });
