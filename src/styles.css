@@ -610,3 +610,11 @@ html,body{overflow-x:clip}
 .toolbar .chips .chip{flex:none}
 .prow>.stock{white-space:normal;line-height:1.25}
 .toolbar.dates .chips{flex-wrap:wrap;overflow:visible}
+/* phone / Telegram: every panel tab visible (wraps into rows), store link always shown */
+@media(max-width:959px){
+  .aside{position:static}
+  .aside nav{flex-wrap:wrap;overflow:visible;gap:6px}
+  .aside nav a{padding:7px 11px;font-size:13.5px;background:var(--card);border:1px solid var(--line);border-radius:20px}
+  .aside nav a.on{border-color:var(--ac);background:var(--acs)}
+  .aside nav a.tostore{margin:0;padding:7px 11px!important;border:1px solid var(--ac);color:var(--ac)}
+}
