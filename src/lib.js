@@ -26,6 +26,12 @@ export function lsSet(k, v) { try { localStorage.setItem('sf_' + k, JSON.stringi
 /* ---------------- i18n ---------------- */
 const D = {
   uz: {
+    preorder: 'Buyurtma asosida', preorderDays: d => `${d} kunda keladi`, preorderBtn: 'Oldindan buyurtma', preorderPart: n => `${n} tasi oldindan buyurtma`,
+    wholesale: (n, pr) => `${n} tadan olsangiz: ${pr} / dona`, wholesaleOn: 'Ulgurji narx', compare: 'Solishtirish', compareAdded: 'Solishtirishga qo\'shildi',
+    compareMax: 'Ko\'pi bilan 4 ta mahsulotni solishtirish mumkin', compareEmpty: 'Solishtirish uchun mahsulot qo\'shing', compareHint: 'Mahsulot sahifasida «Solishtirish»ni bosing',
+    about: 'Do\'kon haqida', hours: 'Ish vaqti', policy: 'Qaytarish va kafolat', onMap: 'Xaritada ochish', contacts: 'Aloqa',
+    recentSearches: 'Oxirgi qidiruvlar', clear: 'Tozalash', deliveryDays: d => `Yetkazish muddati: ${d} kun`, variants: 'Variantlar', priceL: 'Narx', stockL: 'Zaxira', brandL: 'Brend', ratingL: 'Reyting',
+    tracking: 'Trek raqami',
     search: 'Mahsulot qidirish', home: 'Bosh sahifa', catalog: 'Katalog', cart: 'Savat', fav: 'Saralangan',
     orders: 'Buyurtmalar', chat: 'Chat', profile: 'Profil', all: 'Hammasi', cats: 'Kategoriyalar',
     deals: 'Kun takliflari', popular: 'Ommabop', newest: 'Yangi kelganlar', discounts: 'Chegirmalar',
@@ -73,6 +79,12 @@ const D = {
     tgWhy: 'Buyurtmalar va chat istalgan telefonda saqlanadi, holati Telegramga keladi', tgCheckout: 'Buyurtma holatini Telegramda oling', tgWaiting: 'Telegramda tasdiqlashingizni kutyapmiz…',
   },
   ru: {
+    preorder: 'Под заказ', preorderDays: d => `привезём за ${d} дн.`, preorderBtn: 'Предзаказ', preorderPart: n => `${n} шт под заказ`,
+    wholesale: (n, pr) => `От ${n} шт: ${pr} / шт`, wholesaleOn: 'Оптовая цена', compare: 'Сравнить', compareAdded: 'Добавлено к сравнению',
+    compareMax: 'Можно сравнить не больше 4 товаров', compareEmpty: 'Добавьте товары для сравнения', compareHint: 'Нажмите «Сравнить» на странице товара',
+    about: 'О магазине', hours: 'Часы работы', policy: 'Возврат и гарантия', onMap: 'Открыть на карте', contacts: 'Контакты',
+    recentSearches: 'Недавние поиски', clear: 'Очистить', deliveryDays: d => `Срок доставки: ${d} дн.`, variants: 'Варианты', priceL: 'Цена', stockL: 'Наличие', brandL: 'Бренд', ratingL: 'Рейтинг',
+    tracking: 'Трек-номер',
     search: 'Искать товары', home: 'Главная', catalog: 'Каталог', cart: 'Корзина', fav: 'Избранное',
     orders: 'Заказы', chat: 'Чат', profile: 'Профиль', all: 'Все', cats: 'Категории',
     deals: 'Товары дня', popular: 'Популярное', newest: 'Новинки', discounts: 'Скидки',
@@ -155,6 +167,23 @@ export function stockInfo(n) {
   if (n <= 3) return { cls: 'red', txt: t('few', n) };
   if (n <= 6) return { cls: 'yellow', txt: t('few', n) };
   return { cls: 'green', txt: t('inStock', n) };
+}
+/* product-aware helpers: pre-orders, wholesale price, delivery price by region */
+export const canBuy = p => !!p && (p.stock > 0 || !!p.preorder);
+export const maxQty = p => (p && p.preorder ? 99 : Math.max(0, (p && p.stock) || 0));
+export function stockOf(p) {
+  if (p.stock <= 0 && p.preorder) return { cls: 'pre', txt: t('preorder') + (p.preorder_days ? ' · ' + t('preorderDays', p.preorder_days) : '') };
+  return stockInfo(p.stock);
+}
+export function unitPrice(p, qty) { return p.wholesale_price != null && p.wholesale_min && qty >= p.wholesale_min ? p.wholesale_price : p.price; }
+export function zoneOf(region) { return (S.settings.zones || []).find(z => z.region === region) || null; }
+export function deliveryFee(region, delivery, amount) {
+  if (delivery === 'pickup') return 0;
+  const s = S.settings || {};
+  if (s.free_delivery_from > 0 && amount >= s.free_delivery_from) return 0;
+  const z = zoneOf(region); const v = z ? z[delivery + '_fee'] : null;
+  if (v !== undefined && v !== null && v !== '') return +v;
+  return s.delivery_fee || 0;
 }
 export function stars(r, size = 14) {
   let h = '';

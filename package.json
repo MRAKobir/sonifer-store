@@ -12,6 +12,7 @@
   "dependencies": {
     "@fontsource-variable/manrope": "5.3.2",
     "@supabase/supabase-js": "2.120.0",
+    "barcode-detector": "3.2.5",
     "esbuild": "0.28.2",
     "qrcode-generator": "2.0.4",
     "xlsx": "0.18.5"

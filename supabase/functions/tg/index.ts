@@ -57,8 +57,15 @@ async function botUsername() {
   if (botUser) await db.from('settings').update({ bot_username: botUser }).eq('id', 1);
   return botUser;
 }
-async function sellerChats(): Promise<number[]> {
-  const { data } = await db.from('tg_sellers').select('chat_id'); return (data ?? []).map(r => Number(r.chat_id));
+async function sellerChats(roles?: string[]): Promise<number[]> {
+  const { data } = await db.from('tg_sellers').select('chat_id, user_id');
+  if (!roles) return (data ?? []).map(r => Number(r.chat_id));
+  const { data: st } = await db.from('staff').select('user_id, role').in('role', roles);
+  const ok = new Set((st ?? []).map(r => r.user_id));
+  return (data ?? []).filter(r => ok.has(r.user_id)).map(r => Number(r.chat_id));
+}
+async function isSellerChat(chat: number) {
+  const { data } = await db.from('tg_sellers').select('chat_id').eq('chat_id', chat).maybeSingle(); return !!data;
 }
 async function customerChat(userId: string): Promise<{ chat: number; ru: boolean } | null> {
   const { data } = await db.from('profiles').select('tg_id, lang').eq('id', userId).maybeSingle();
@@ -78,25 +85,45 @@ async function isSeller(uid: string) {
 
 /* ---------------- login: make / find the Supabase user for a Telegram account ---------------- */
 type TgUser = { id: number; first_name?: string; last_name?: string; username?: string; language_code?: string };
-async function sessionFor(t: TgUser, anonUser: { id: string; is_anonymous?: boolean } | null) {
+const tgName = (t: TgUser) => [t.first_name, t.last_name].filter(Boolean).join(' ').trim() || t.username || 'Telegram';
+// make sure a Supabase account exists for this Telegram account; returns its id + a one-time login key
+async function ensureUser(t: TgUser) {
   const email = `tg${t.id}@tg.sonifer.uz`;
-  const name = [t.first_name, t.last_name].filter(Boolean).join(' ').trim() || t.username || 'Telegram';
-  const cr = await db.auth.admin.createUser({ email, email_confirm: true, user_metadata: { tg_id: t.id, name } });
+  const cr = await db.auth.admin.createUser({ email, email_confirm: true, user_metadata: { tg_id: t.id, name: tgName(t) } });
   if (cr.error && !/already|registered|exists/i.test(cr.error.message)) throw cr.error;
   const { data: link, error } = await db.auth.admin.generateLink({ type: 'magiclink', email });
   if (error || !link?.properties?.hashed_token) throw error ?? new Error('no token');
-  const uid = link.user.id;
+  return { uid: link.user.id, token_hash: link.properties.hashed_token };
+}
+async function saveTgProfile(uid: string, t: TgUser) {
+  await db.from('profiles').update({ tg_id: null }).eq('tg_id', t.id).neq('id', uid);
+  const { data: prof } = await db.from('profiles').select('id, name').eq('id', uid).maybeSingle();
+  const row: Record<string, unknown> = { id: uid, tg_id: t.id, tg_username: t.username ?? null };
+  if (!prof?.name) row.name = tgName(t);
+  if (t.language_code === 'ru') row.lang = 'ru';
+  await db.from('profiles').upsert(row);
+}
+// a Telegram account linked to a staff member (owner, manager, packer) signs in to that staff account
+async function staffLogin(tgId: number) {
+  const { data: ts } = await db.from('tg_sellers').select('user_id').eq('chat_id', tgId).maybeSingle();
+  if (!ts?.user_id) return null;
+  const { data: st } = await db.from('staff').select('user_id').eq('user_id', ts.user_id).maybeSingle();
+  if (!st) return null;
+  const { data: u } = await db.auth.admin.getUserById(ts.user_id);
+  const email = u?.user?.email; if (!email) return null;
+  const { data: link, error } = await db.auth.admin.generateLink({ type: 'magiclink', email });
+  if (error || !link?.properties?.hashed_token) return null;
+  return { uid: ts.user_id as string, token_hash: link.properties.hashed_token };
+}
+async function sessionFor(t: TgUser, anonUser: { id: string; is_anonymous?: boolean } | null) {
+  const name = tgName(t);
+  const { uid, token_hash } = (await staffLogin(t.id)) ?? (await ensureUser(t));
+  const link = { properties: { hashed_token: token_hash } };
   // move the anonymous shopper's cart/orders/chat onto this account
   if (anonUser && anonUser.is_anonymous && anonUser.id !== uid) {
     const m = await db.rpc('merge_users', { p_from: anonUser.id, p_to: uid }); if (m.error) console.warn('merge', m.error.message);
   }
-  // free the tg_id if an older profile holds it, then save it here
-  await db.from('profiles').update({ tg_id: null }).eq('tg_id', t.id).neq('id', uid);
-  const { data: prof } = await db.from('profiles').select('id, name').eq('id', uid).maybeSingle();
-  const row: Record<string, unknown> = { id: uid, tg_id: t.id, tg_username: t.username ?? null };
-  if (!prof?.name) row.name = name;
-  if (t.language_code === 'ru') row.lang = 'ru';
-  await db.from('profiles').upsert(row);
+  await saveTgProfile(uid, t);
   return { token_hash: link.properties.hashed_token, name };
 }
 async function verifyInitData(initData: string): Promise<TgUser | null> {
@@ -111,9 +138,9 @@ async function verifyInitData(initData: string): Promise<TgUser | null> {
 
 /* ---------------- messages ---------------- */
 async function orderText(id: number, forSeller: boolean) {
-  const { data: o } = await db.from('orders').select('*, order_items(title, qty, price)').eq('id', id).maybeSingle();
+  const { data: o } = await db.from('orders').select('*, order_items(title, qty, price, preorder_qty)').eq('id', id).maybeSingle();
   if (!o) return null;
-  const items = (o.order_items as { title: string; qty: number; price: number }[]).map(i => `• ${esc(i.title)} × ${i.qty} — ${money(i.price * i.qty)}`).join('\n');
+  const items = (o.order_items as { title: string; qty: number; price: number; preorder_qty: number }[]).map(i => `• ${esc(i.title)} × ${i.qty} — ${money(i.price * i.qty)}` + (i.preorder_qty ? `  <i>(${i.preorder_qty} ta oldindan buyurtma)</i>` : '')).join('\n');
   const head = forSeller ? `🛒 <b>Yangi buyurtma #${o.id}</b>` : `🛒 <b>Buyurtma #${o.id} qabul qilindi</b>`;
   const who = forSeller ? `\n👤 ${esc(o.name)}\n📞 ${esc(o.phone)}` + (o.region || o.address ? `\n📍 ${esc([o.region, o.address].filter(Boolean).join(', '))}` : '') : '';
   const note = forSeller && o.note ? `\n💬 ${esc(o.note)}` : '';
@@ -130,6 +157,8 @@ const sellerKb = (id: number, status: string) => {
 
 async function handleNotify(b: Record<string, unknown>) {
   const type = String(b.type);
+  if (type === 'daily') return dailySummary();
+  if (type === 'backup') return weeklyBackup();
   if (type === 'order_new') {
     const id = Number(b.id); const s = await orderText(id, true); if (!s) return;
     for (const chat of await sellerChats()) await tg('sendMessage', { chat_id: chat, text: s.text, parse_mode: 'HTML', reply_markup: sellerKb(id, 'new') });
@@ -137,13 +166,13 @@ async function handleNotify(b: Record<string, unknown>) {
     if (c) { const t = await orderText(id, false); await tg('sendMessage', { chat_id: c.chat, text: t!.text + '\n\nSotuvchi tez orada tasdiqlaydi.', parse_mode: 'HTML', reply_markup: { inline_keyboard: [[openBtn("📦 Buyurtmani ko'rish", `#/order/${id}`)]] } }); }
   } else if (type === 'order_status') {
     const id = Number(b.order_id); const st = String(b.status); const actor = String(b.actor);
-    const { data: o } = await db.from('orders').select('id, customer_id, name, total').eq('id', id).maybeSingle(); if (!o) return;
+    const { data: o } = await db.from('orders').select('id, customer_id, name, total, tracking').eq('id', id).maybeSingle(); if (!o) return;
     if (actor === 'customer') {
       for (const chat of await sellerChats()) await tg('sendMessage', { chat_id: chat, text: `❌ Mijoz buyurtmani bekor qildi: <b>#${id}</b> (${esc(o.name)}, ${money(o.total)}). Mahsulotlar omborga qaytdi.`, parse_mode: 'HTML' });
     } else {
       const c = await customerChat(o.customer_id); if (!c) return;
       const lbl = STATUS[st]?.[c.ru ? 1 : 0] ?? st;
-      const note = b.note ? `\n💬 ${esc(b.note)}` : '';
+      const note = (b.note ? `\n💬 ${esc(b.note)}` : '') + (st === 'shipped' && o.tracking ? `\n📮 ${c.ru ? 'Трек-номер' : 'Trek raqami'}: <code>${esc(o.tracking)}</code>` : '');
       await tg('sendMessage', { chat_id: c.chat, text: `${c.ru ? 'Заказ' : 'Buyurtma'} <b>#${id}</b>: ${lbl}${note}`, parse_mode: 'HTML', reply_markup: { inline_keyboard: [[openBtn(c.ru ? 'Открыть заказ' : 'Buyurtmani ochish', `#/order/${id}`)]] } });
     }
   } else if (type === 'message') {
@@ -155,8 +184,59 @@ async function handleNotify(b: Record<string, unknown>) {
     } else {
       const { data: p } = await db.from('profiles').select('name, phone').eq('id', m.customer_id).maybeSingle();
       const who = esc(p?.name || 'Mijoz') + (p?.phone ? ` (${esc(p.phone)})` : '');
-      for (const chat of await sellerChats()) await tg('sendMessage', { chat_id: chat, text: `💬 <b>${who}:</b> ${body}`, parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: '↩️ Javob berish', url: `${STORE}/#/admin/chat/${m.customer_id}` }]] } });
+      for (const chat of await sellerChats(['owner', 'manager'])) await tg('sendMessage', { chat_id: chat, text: `💬 <b>${who}:</b> ${body}`, parse_mode: 'HTML', reply_markup: { inline_keyboard: [[{ text: '↩️ Javob berish', url: `${STORE}/#/admin/chat/${m.customer_id}` }]] } });
     }
+  }
+}
+
+/* ---------------- daily summary / weekly backup ---------------- */
+function tashkentDayStart() { const now = new Date(Date.now() + 5 * 3600e3); now.setUTCHours(0, 0, 0, 0); return new Date(now.getTime() - 5 * 3600e3).toISOString(); }
+async function dailySummary() {
+  const chats = await sellerChats(['owner', 'manager']); if (!chats.length) return;
+  const since = tashkentDayStart();
+  const { data: os } = await db.from('orders').select('id, status, total, order_items(id, qty, price)').gte('created_at', since);
+  const live = (os ?? []).filter(o => o.status !== 'cancelled');
+  const revenue = live.reduce((a, o) => a + o.total, 0);
+  const itemIds = live.flatMap(o => (o.order_items as { id: number }[]).map(i => i.id));
+  let profitTxt = '';
+  if (itemIds.length) {
+    const { data: costs } = await db.from('order_costs').select('order_item_id, unit_cost').in('order_item_id', itemIds);
+    const cm = new Map((costs ?? []).filter(c => c.unit_cost != null).map(c => [c.order_item_id, c.unit_cost]));
+    let profit = 0, known = 0;
+    for (const o of live) for (const i of o.order_items as { id: number; qty: number; price: number }[]) if (cm.has(i.id)) { profit += (i.price - (cm.get(i.id) as number)) * i.qty; known++; }
+    if (known) profitTxt = `\n💵 Foyda: <b>${money(profit)}</b>` + (known < itemIds.length ? ` <i>(tannarxi kiritilgan mahsulotlar bo'yicha)</i>` : '');
+  }
+  const pending = (await db.from('orders').select('id', { count: 'exact', head: true }).eq('status', 'new')).count ?? 0;
+  const { data: low } = await db.from('products').select('title_uz, stock').eq('is_active', true).lte('stock', 3).order('stock').limit(8);
+  const lowTxt = (low ?? []).length ? '\n\n⚠️ <b>Kam qolganlar:</b>\n' + (low ?? []).map(p => `• ${esc(p.title_uz)} — ${p.stock} ta`).join('\n') : '';
+  const text = `📊 <b>Bugungi hisobot</b>\n\n🛒 Buyurtmalar: <b>${live.length}</b>` + ((os ?? []).length - live.length ? ` (+${(os ?? []).length - live.length} bekor)` : '') +
+    `\n💰 Tushum: <b>${money(revenue)}</b>${profitTxt}\n⏳ Tasdiq kutayotgan: <b>${pending}</b>${lowTxt}`;
+  for (const chat of chats) await tg('sendMessage', { chat_id: chat, text, parse_mode: 'HTML', reply_markup: { inline_keyboard: [[openBtn('📋 Panelni ochish', '#/admin')]] } });
+}
+const csvCell = (v: unknown) => { const s = v == null ? '' : String(v); return /[",\n;]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
+const toCsv = (rows: unknown[][]) => '\uFEFF' + rows.map(r => r.map(csvCell).join(',')).join('\r\n');
+async function sendDoc(chat: number, name: string, content: string, caption: string) {
+  const fd = new FormData(); fd.append('chat_id', String(chat)); fd.append('caption', caption);
+  fd.append('document', new Blob([content], { type: 'text/csv' }), name);
+  const r = await fetch(`https://api.telegram.org/bot${TOKEN}/sendDocument`, { method: 'POST', body: fd });
+  const j = await r.json().catch(() => ({})); if (!j.ok) console.warn('sendDocument', j.description);
+}
+async function weeklyBackup() {
+  const chats = await sellerChats(['owner']); if (!chats.length) return;
+  const { data: ps } = await db.from('products').select('id, title_uz, title_ru, category_id, brand, price, old_price, wholesale_price, wholesale_min, stock, barcode, is_active, sold').order('id');
+  const { data: costs } = await db.from('product_costs').select('product_id, cost_price');
+  const cm = new Map((costs ?? []).map(c => [c.product_id, c.cost_price]));
+  const prod = toCsv([['id', 'nomi', 'nomi_ru', 'kategoriya_id', 'brend', 'narx', 'eski_narx', 'ulgurji_narx', 'ulgurji_min', 'zaxira', 'tannarx', 'shtrix_kod', 'faol', 'sotilgan'],
+    ...(ps ?? []).map(p => [p.id, p.title_uz, p.title_ru, p.category_id, p.brand, p.price, p.old_price, p.wholesale_price, p.wholesale_min, p.stock, cm.get(p.id), p.barcode, p.is_active ? 1 : 0, p.sold])]);
+  const since = new Date(Date.now() - 120 * 864e5).toISOString();
+  const { data: os } = await db.from('orders').select('id, created_at, status, name, phone, region, address, delivery, payment, subtotal, discount, delivery_fee, total, tracking, order_items(title, qty, price)').gte('created_at', since).order('id');
+  const ord = toCsv([['id', 'sana', 'holat', 'ism', 'telefon', 'viloyat', 'manzil', 'yetkazish', 'tolov', 'mahsulotlar', 'summa', 'chegirma', 'yetkazish_narxi', 'jami', 'trek'],
+    ...(os ?? []).map(o => [o.id, o.created_at, o.status, o.name, o.phone, o.region, o.address, o.delivery, o.payment,
+      (o.order_items as { title: string; qty: number; price: number }[]).map(i => `${i.title} x${i.qty}`).join('; '), o.subtotal, o.discount, o.delivery_fee, o.total, o.tracking])]);
+  const d = new Date(Date.now() + 5 * 3600e3).toISOString().slice(0, 10);
+  for (const chat of chats) {
+    await sendDoc(chat, `mahsulotlar-${d}.csv`, prod, `🗄 Haftalik zaxira nusxa: mahsulotlar (${(ps ?? []).length} ta). Excel'da ochiladi.`);
+    await sendDoc(chat, `buyurtmalar-${d}.csv`, ord, `🗄 Buyurtmalar (oxirgi 4 oy, ${(os ?? []).length} ta).`);
   }
 }
 
@@ -164,10 +244,10 @@ async function handleNotify(b: Record<string, unknown>) {
 async function productPost(id: number) {
   const { data: p } = await db.from('products').select('*').eq('id', id).maybeSingle(); if (!p) return null;
   const disc = p.old_price && p.old_price > p.price ? Math.round((1 - p.price / p.old_price) * 100) : 0;
-  const stock = p.stock <= 0 ? "⛔ Zaxirada yo'q" : p.stock <= 3 ? `🔴 Faqat ${p.stock} ta qoldi` : p.stock <= 6 ? `🟡 Faqat ${p.stock} ta qoldi` : `🟢 Zaxirada mavjud: ${p.stock} ta`;
+  const stock = p.stock <= 0 && p.preorder ? `🕒 Buyurtma asosida${p.preorder_days ? ` · ${esc(p.preorder_days)} kun` : ''}` : p.stock <= 0 ? "⛔ Zaxirada yo'q" : p.stock <= 3 ? `🔴 Faqat ${p.stock} ta qoldi` : p.stock <= 6 ? `🟡 Faqat ${p.stock} ta qoldi` : `🟢 Zaxirada mavjud: ${p.stock} ta`;
   const specs = (Array.isArray(p.specs) ? p.specs : []).slice(0, 5).map((s: { k: string; v: string }) => `▫️ ${esc(s.k)}: ${esc(s.v)}`).join('\n');
   const text = `<b>${esc(p.title_uz)}</b>\n\n` + (disc ? `💰 <b>${money(p.price)}</b>  <s>${money(p.old_price)}</s>  (−${disc}%)\n` : `💰 <b>${money(p.price)}</b>\n`) +
-    `${stock}\n` + (specs ? `\n${specs}\n` : '') + (p.desc_uz ? `\n${esc(String(p.desc_uz).slice(0, 400))}\n` : '');
+    `${stock}\n` + (p.wholesale_price && p.wholesale_min ? `📦 ${p.wholesale_min} tadan olsangiz: <b>${money(p.wholesale_price)}</b> / dona\n` : '') + (specs ? `\n${specs}\n` : '') + (p.desc_uz ? `\n${esc(String(p.desc_uz).slice(0, 400))}\n` : '');
   return { p, text, photo: (p.photos || [])[0] as string | undefined };
 }
 
@@ -192,6 +272,19 @@ async function handleUpdate(u: Record<string, any>) {
         await db.from('tg_sellers').upsert({ chat_id: chat, user_id: c.user_id, name: [m.from?.first_name, m.from?.last_name].filter(Boolean).join(' ') || m.from?.username || 'Sotuvchi' });
         return tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', text: "✅ <b>Ulandi!</b>\n\nEndi yangi buyurtmalar, mijozlar xabarlari va bekor qilishlar shu chatga keladi. Buyurtmani shu yerdan tasdiqlashingiz mumkin." });
       }
+      if (arg.startsWith('i_')) {
+        const t = m.from as TgUser;
+        try {
+          const { uid } = await ensureUser(t); await saveTgProfile(uid, t);
+          const r = await db.rpc('bot_accept_invite', { p_code: arg.slice(2), p_user: uid, p_chat: chat, p_name: tgName(t) });
+          if (r.error) throw r.error;
+          const roleTxt: Record<string, string> = { owner: 'Ega (to\'liq huquq)', manager: 'Menejer', packer: 'Qadoqlovchi / kuryer' };
+          return tg('sendMessage', { chat_id: chat, parse_mode: 'HTML', text: `✅ <b>Siz Sonifer jamoasiga qo'shildingiz!</b>\n\nLavozim: <b>${roleTxt[String(r.data)] ?? r.data}</b>\n\nYangi buyurtmalar shu chatga keladi. Panelni pastdagi tugma orqali oching — parol kerak emas.`,
+            reply_markup: { inline_keyboard: [[openBtn('📋 Sotuvchi paneli', '#/admin')]] } });
+        } catch (e) {
+          return tg('sendMessage', { chat_id: chat, text: "Taklif havolasi eskirgan yoki ishlatilgan. Do'kon egasidan yangi havola so'rang." });
+        }
+      }
       if (arg.startsWith('p_')) {
         const pp = await productPost(Number(arg.slice(2)));
         if (pp) {
@@ -203,7 +296,8 @@ async function handleUpdate(u: Record<string, any>) {
       return tg('sendMessage', { chat_id: chat, parse_mode: 'HTML',
         text: ru ? '👋 Добро пожаловать в <b>Sonifer</b>!\n\nЗдесь видно, сколько товара на складе, можно заказать с доставкой по Узбекистану и получать статус заказа прямо в Telegram.'
           : "👋 <b>Sonifer</b>ga xush kelibsiz!\n\nBu yerda omborda nechta mahsulot borligini ko'rasiz, O'zbekiston bo'ylab yetkazib berish bilan buyurtma berasiz va buyurtma holati shu yerga keladi.",
-        reply_markup: { inline_keyboard: [[openBtn(ru ? "🛍 Открыть магазин" : "🛍 Do'konni ochish", '')], [{ text: ru ? '📦 Мои заказы' : '📦 Buyurtmalarim', callback_data: 'O' }]] } });
+        reply_markup: { inline_keyboard: [[openBtn(ru ? "🛍 Открыть магазин" : "🛍 Do'konni ochish", '')], [{ text: ru ? '📦 Мои заказы' : '📦 Buyurtmalarim', callback_data: 'O' }],
+          ...((await isSellerChat(chat)) ? [[openBtn('📋 Sotuvchi paneli', '#/admin')]] : [])] } });
     }
     if (text.startsWith('/orders') || text.startsWith('/buyurtmalarim')) return myOrders(chat, m.from.id, ru);
     if (text.startsWith('/help') || text.startsWith('/yordam')) {

@@ -1,4 +1,4 @@
-import { sb, S, lsSet, toast, t, beep } from './lib.js';
+import { sb, S, lsSet, toast, t, beep, maxQty } from './lib.js';
 
 const listeners = new Set();
 export function onChange(fn) { listeners.add(fn); return () => listeners.delete(fn); }
@@ -73,13 +73,13 @@ export async function tgCall(action, extra = {}) {
   return data;
 }
 async function afterAuth() {
-  S.isSeller = false; S.profile = null;
+  S.isSeller = false; S.role = null; S.profile = null;
   if (!S.user) return;
   const [st, pr] = await Promise.all([
-    sb.from('staff').select('user_id').eq('user_id', S.user.id).maybeSingle(),
+    sb.from('staff').select('user_id, role, name').eq('user_id', S.user.id).maybeSingle(),
     sb.from('profiles').select('*').eq('id', S.user.id).maybeSingle(),
   ]);
-  S.isSeller = !!(st.data);
+  S.isSeller = !!(st.data); S.role = st.data ? st.data.role : null;
   S.profile = pr.data || null;
   if (S.isSeller) await loadCatalog().catch(() => {}); // seller also sees hidden products
   await Promise.all([syncCart(), loadFavs(), loadAlerts(), loadNotifs(), loadUnread()]);
@@ -91,7 +91,7 @@ export async function sellerLogin(email, password) {
 }
 export async function logout() {
   await sb.auth.signOut();
-  S.profile = null; S.isSeller = false;
+  S.profile = null; S.isSeller = false; S.role = null;
   S.cart = {}; lsSet('cart', {}); S.favs = new Set(); lsSet('favs', []);
   const { data, error } = await sb.auth.signInAnonymously();
   if (!error) S.user = data.user;
@@ -137,7 +137,7 @@ async function syncCart() {
 export function cartCount() { return Object.values(S.cart).reduce((a, b) => a + b, 0); }
 export function setQty(id, q) {
   const p = prod(id); if (!p) return;
-  q = Math.max(0, Math.min(q, p.stock));
+  q = Math.max(0, Math.min(q, maxQty(p)));
   if (q === 0) delete S.cart[id]; else S.cart[id] = q;
   saveLocalCart();
   if (S.user) {
@@ -149,7 +149,7 @@ export function setQty(id, q) {
 export function addToCart(id, n = 1) {
   const p = prod(id); if (!p) return 0;
   const cur = S.cart[id] || 0;
-  if (cur + n > p.stock) { toast(t('maxStock', p.stock), 'warn'); return setQty(id, p.stock); }
+  if (cur + n > maxQty(p)) { toast(t('maxStock', maxQty(p)), 'warn'); return setQty(id, maxQty(p)); }
   return setQty(id, cur + n);
 }
 export function clampCart() {
@@ -157,7 +157,7 @@ export function clampCart() {
   for (const id of Object.keys(S.cart)) {
     const p = prod(id);
     if (!p || !p.is_active) { delete S.cart[id]; changed = true; }
-    else if (S.cart[id] > p.stock) { S.cart[id] = p.stock; if (!S.cart[id]) delete S.cart[id]; changed = true; }
+    else if (S.cart[id] > maxQty(p)) { S.cart[id] = maxQty(p); if (!S.cart[id]) delete S.cart[id]; changed = true; }
   }
   if (changed) saveLocalCart();
   return changed;
