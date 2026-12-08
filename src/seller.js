@@ -9,7 +9,7 @@ let ctx, newOrders = 0;
 const isOwner = () => S.role === 'owner';
 const isMgr = () => S.role === 'owner' || S.role === 'manager';
 // what the owner allowed for this role (Xodimlar → Ruxsatlar); the database enforces the same rules
-const can = p => isOwner() || !!(((S.settings && S.settings.staff_perms) || {})[S.role] || {})[p];
+const can = p => p === 'productsOrStock' ? (can('products') || can('stock')) : isOwner() || !!(((S.settings && S.settings.staff_perms) || {})[S.role] || {})[p];
 const allowed = lvl => lvl === 'all' || (lvl === 'mgr' && isMgr()) || (lvl === 'owner' && isOwner()) || (lvl.startsWith('p:') && can(lvl.slice(2)));
 const PERMS = () => [['products', a('Mahsulot qo\'shish va tahrirlash', 'Добавлять и редактировать товары')], ['prices', a('Narxlarni o\'zgartirish', 'Менять цены')],
   ['delete', a('Mahsulotni o\'chirish', 'Удалять товары')], ['stock', a('Zaxira va ombor (kirim, hisobdan chiqarish)', 'Остатки и склад (приход, списание)')],
@@ -21,7 +21,7 @@ const REASON = () => ({ receive: a('Kirim', 'Приход'), sale: a('Sotuv', '�
 const TABS = () => [
   ['', UI.chart, a('Bosh panel', 'Обзор'), null, 'p:dashboard'],
   ['orders', UI.box, a('Buyurtmalar', 'Заказы'), 'aOrd', 'all'],
-  ['products', UI.tag, a('Mahsulotlar', 'Товары'), null, 'all'],
+  ['products', UI.tag, a('Mahsulotlar', 'Товары'), null, 'p:productsOrStock'],
   ['stock', UI.truck, a('Ombor', 'Склад'), null, 'p:stock'],
   ['customers', UI.user, a('Mijozlar', 'Клиенты'), null, 'p:customers'],
   ['chat', UI.chat, a('Xabarlar', 'Сообщения'), 'aChat', 'p:chat'],
@@ -42,7 +42,15 @@ async function countNew() {
 
 export async function render(route, c) {
   ctx = c;
-  const tabs = TABS(); const lvl = { order: 'all', product: 'all' };
+  // always use the owner's latest choices: role and permissions are re-read on every page
+  const [me, st] = await Promise.all([
+    sb.from('staff').select('role, name').eq('user_id', S.user.id).maybeSingle(),
+    sb.from('settings').select('staff_perms').eq('id', 1).maybeSingle(),
+  ]);
+  if (st.data) S.settings.staff_perms = st.data.staff_perms;
+  if (!me.data) { S.isSeller = false; S.role = null; toast(a('Siz endi jamoada emassiz', 'Вы больше не в команде'), 'warn'); ctx.go('#/'); return; }
+  S.role = me.data.role;
+  const tabs = TABS(); const lvl = { order: 'all', product: 'p:products' };
   let sub = route.args[0] || '';
   if (!tabs.some(x => x[0] === sub) && !(lvl[sub] && allowed(lvl[sub]))) sub = tabs[0][0]; // e.g. a packer lands on Orders
   const m = freshMain();
@@ -680,7 +688,7 @@ async function staff(el) {
     <div class="acard"><h3>${a('Jamoa', 'Команда')}</h3><div id="stl"><div class="skel" style="height:80px"></div></div></div>
     <form class="acard" id="invf"><h3>${a('Xodim qo\'shish', 'Добавить сотрудника')}</h3>
       <div class="row2"><label class="fld"><span>${a('Ismi', 'Имя')}</span><input name="name" required placeholder="${a('masalan: Jasur', 'например: Жасур')}" autocomplete="off"></label>
-        <label class="fld"><span>${a('Lavozimi', 'Роль')}</span><select name="role"><option value="manager">${ROLE().manager}</option><option value="packer">${ROLE().packer}</option><option value="owner">${ROLE().owner}</option></select></label></div>
+        <label class="fld"><span>${a('Lavozimi', 'Роль')}</span><select name="role"><option value="manager">${ROLE().manager}</option><option value="packer">${ROLE().packer}</option><option value="owner">${a('Ega (sherik) — to\'liq huquq', 'Совладелец — полные права')}</option></select></label></div>
       <button class="btn">${UI.plus}${a('Taklif havolasini yaratish', 'Создать ссылку-приглашение')}</button>
       <div id="invout"></div></form>
     <form class="acard" id="permf"><h3>${a('Ruxsatlar — xodim nimani qila oladi', 'Права — что может сотрудник')}</h3>
@@ -706,6 +714,7 @@ async function staff(el) {
   $('#invf').addEventListener('submit', async e => {
     e.preventDefault(); const fm = e.target; const v = Object.fromEntries(new FormData(fm));
     if (!v.name.trim()) { fm.name.closest('.fld').classList.add('err'); fm.name.focus(); return; }
+    if (v.role === 'owner' && !confirm(a('Bu odam ikkinchi Ega bo\'ladi: foyda, tannarx, xodimlar va barcha sozlamalarni ko\'radi va o\'zgartira oladi. Davom etasizmi?', 'Этот человек станет вторым владельцем: увидит и сможет менять прибыль, себестоимость, сотрудников и все настройки. Продолжить?'))) return;
     const b = $('button', fm); b.disabled = true;
     const { data: code, error } = await sb.rpc('create_staff_invite', { p_name: v.name.trim(), p_role: v.role });
     b.disabled = false;
@@ -738,6 +747,7 @@ async function staff(el) {
   });
   el.addEventListener('change', async e => {
     const s2 = e.target.closest('[data-role]'); if (!s2) return;
+    if (s2.value === 'owner' && !confirm(a('Bu odam ikkinchi Ega bo\'ladi: foyda, tannarx, xodimlar va barcha sozlamalarni ko\'radi va o\'zgartira oladi. Davom etasizmi?', 'Этот человек станет вторым владельцем со всеми правами. Продолжить?'))) { draw(); return; }
     const { error } = await sb.rpc('set_staff_role', { p_user: s2.dataset.role, p_role: s2.value });
     if (error) { toast(/LAST_OWNER/.test(error.message) ? a('Kamida bitta Ega qolishi kerak', 'Должен остаться хотя бы один владелец') : errText(error), 'bad'); draw(); return; }
     toast(t('saved'), 'ok');
