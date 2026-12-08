@@ -624,3 +624,7 @@ html,body{overflow-x:clip}
 @media(max-width:560px){.ptr{grid-template-columns:minmax(0,1fr) 64px 64px;font-size:13px}.pth b{font-size:11px}}
 input[readonly]{background:var(--bg2);color:var(--mt)}
 @media(max-width:760px){.strow{grid-template-areas:"ava meta rm" "sel sel sel"!important}.strow>select{grid-area:sel}}
+/* seller panel uses the whole screen width on large monitors */
+body.is-admin #main{max-width:none;margin:0;padding:0}
+body.is-admin .acontent{max-width:none}
+@media(min-width:1400px){body.is-admin .acontent{padding:28px 48px 60px}.adm{grid-template-columns:260px 1fr}}

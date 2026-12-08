@@ -406,18 +406,42 @@ async function product(el, args, q) {
       </div>
     </form>`;
   const form = $('#pf');
-  const drawPh = () => {
+  let drawPh = () => {
     $('#phg').innerHTML = photos.map((u, i) => `<div class="phi"><img src="${esc(u)}" alt="" data-z="${i}">${i ? `<button type="button" class="phm" data-first="${i}" title="${a('Asosiy qilish', 'Сделать главным')}">★</button>` : '<span class="phmain">★</span>'}<button type="button" class="phx" data-rmph="${i}">${UI.close}</button></div>`).join('');
   };
-  const drawV = () => { $('#vbox').innerHTML = video ? `<div class="vprev"><video src="${esc(video)}" controls playsinline></video><button type="button" class="btn ghost sm" id="vrm">${UI.trash}</button></div>` : ''; };
-  const drawSpecs = () => {
+  let drawV = () => { $('#vbox').innerHTML = video ? `<div class="vprev"><video src="${esc(video)}" controls playsinline></video><button type="button" class="btn ghost sm" id="vrm">${UI.trash}</button></div>` : ''; };
+  let drawSpecs = () => {
     $('#specs').innerHTML = specs.map((s, i) => `<div class="specrow"><input placeholder="${a('Nomi (uz)', 'Название (уз)')}" data-sp="${i}" data-k="k" value="${esc(s.k || '')}"><input placeholder="${a('Nomi (ru)', 'Название (ру)')}" data-sp="${i}" data-k="kr" value="${esc(s.kr || '')}"><input placeholder="${a('Qiymati', 'Значение')}" data-sp="${i}" data-k="v" value="${esc(s.v || '')}"><button type="button" class="ib" data-rmsp="${i}">${UI.trash}</button></div>`).join('') || `<p class="muted small">${a('Masalan: Quvvat — 1350 W', 'Например: Мощность — 1350 W')}</p>`;
   };
   const dp = () => {
     const pr = +form.price.value, op = +form.old_price.value; $('#dpct').textContent = op > pr && pr ? a(`Chegirma: −${Math.round((1 - pr / op) * 100)}%`, `Скидка: −${Math.round((1 - pr / op) * 100)}%`) : '';
     const mg = $('#marg'); if (mg) { const c = form.cost.value === '' ? null : +form.cost.value; mg.textContent = c != null && pr ? a(`Foyda: ${money(pr - c)} (${Math.round((pr - c) / pr * 100)}%)`, `Прибыль: ${money(pr - c)} (${Math.round((pr - c) / pr * 100)}%)`) : ''; mg.classList.toggle('bad', c != null && c > pr); }
   };
-  drawPh(); drawV(); drawSpecs(); dp();
+  // ---- unsaved draft: kept in this browser until Saqlash, restored when the editor is opened again
+  const DKEY = 'sf_draft_' + (isNew ? 'new' : p.id); let ready = false;
+  const readDraft = () => { try { return JSON.parse(localStorage.getItem(DKEY) || 'null'); } catch { return null; } };
+  const dropDraft = () => { try { localStorage.removeItem(DKEY); } catch {} };
+  const saveDraft = debounce(() => {
+    if (!ready || !document.body.contains(form)) return;
+    const fields = {}; for (const el2 of form.elements) { if (!el2.name) continue; if (el2.type === 'checkbox') fields[el2.name] = el2.checked; else if (el2.type === 'radio') { if (el2.checked) fields[el2.name] = el2.value; } else fields[el2.name] = el2.value; }
+    try { localStorage.setItem(DKEY, JSON.stringify({ fields, photos, specs, video, at: Date.now() })); } catch {}
+  }, 400);
+  const draft = readDraft();
+  if (draft && Date.now() - draft.at < 30 * 864e5) {
+    photos = draft.photos || photos; specs = draft.specs || specs; video = draft.video ?? video;
+    for (const el2 of form.elements) {
+      if (!el2.name || !(el2.name in draft.fields)) continue;
+      if (el2.type === 'checkbox') el2.checked = !!draft.fields[el2.name];
+      else if (el2.type === 'radio') el2.checked = el2.value === draft.fields[el2.name];
+      else if (!el2.readOnly) el2.value = draft.fields[el2.name];
+    }
+    if (form.preorder) $('#pdays').hidden = !form.preorder.checked;
+    form.insertAdjacentHTML('beforebegin', `<p class="chstat warn draftbar" id="draftbar">${a('Saqlanmagan o\'zgarishlar tiklandi — tekshirib «Saqlash»ni bosing.', 'Восстановлены несохранённые изменения — проверьте и нажмите «Сохранить».')} <button type="button" class="lnk" id="draftdrop">${a('Bekor qilish', 'Отменить')}</button></p>`);
+    $('#draftdrop').onclick = () => { dropDraft(); ctx.go(location.hash); };
+  }
+  form.addEventListener('input', saveDraft); form.addEventListener('change', saveDraft);
+  { const _ph = drawPh, _v = drawV, _sp = drawSpecs; drawPh = () => { _ph(); saveDraft(); }; drawV = () => { _v(); saveDraft(); }; drawSpecs = () => { _sp(); saveDraft(); }; }
+  drawPh(); drawV(); drawSpecs(); dp(); ready = true;
   if (!isNew) sb.from('stock_moves').select('*').eq('product_id', p.id).order('created_at', { ascending: false }).limit(12).then(({ data: mv }) => { const b = $('#pmoves'); if (b) b.innerHTML = movesHtml(mv || [], false); });
   form.addEventListener('input', e => { const s = e.target.closest('[data-sp]'); if (s) specs[+s.dataset.sp][s.dataset.k] = s.value; if (['price', 'old_price', 'cost'].includes(e.target.name)) dp(); });
   form.preorder.addEventListener('change', () => { $('#pdays').hidden = !form.preorder.checked; });
@@ -497,7 +521,8 @@ async function product(el, args, q) {
     if (error) return toast(error.code === '23505' ? a('Bu shtrix-kod boshqa mahsulotda bor', 'Этот штрихкод уже у другого товара') : errText(error), 'bad');
     if (isOwner()) { const nc = v.cost === '' ? null : Math.round(+v.cost); if (nc !== cost) { const r = await sb.rpc('set_cost', { p_product: saved.id, p_cost: nc }); if (r.error) toast(errText(r.error), 'bad'); else cost = nc; } }
     const i = S.products.findIndex(x => x.id === saved.id); if (i >= 0) S.products[i] = saved; else S.products.unshift(saved);
-    toast(t('saved'), 'ok'); if (isNew) ctx.go('#/admin/product/' + saved.id);
+    ready = false; dropDraft(); const db2 = $('#draftbar'); if (db2) db2.remove();
+    toast(t('saved'), 'ok'); if (isNew) ctx.go('#/admin/product/' + saved.id); else setTimeout(() => { ready = true; }, 700);
   });
 }
 
